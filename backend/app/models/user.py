@@ -27,6 +27,7 @@ class User(Base):
     longitude = Column(Float, nullable=True)
 
     is_aadhaar_verified = Column(Boolean, nullable=False, default=False)
+    is_active = Column(Boolean, nullable=False, default=True)
     trust_score = Column(Integer, nullable=False, default=15)
     avg_rating = Column(Float, nullable=False, default=0.0)
     rating_count = Column(Integer, nullable=False, default=0)
@@ -48,4 +49,24 @@ class UserKycPrivate(Base):
     masked_aadhaar = Column(String(20), nullable=True)
     aadhaar_hash = Column(String(64), unique=True, nullable=True, index=True)
     aadhaar_photo_path = Column(String(500), nullable=True)
+    kyc_status = Column(String(20), nullable=False, default="not_submitted")
+    kyc_notes = Column(String(300), nullable=True)
     verified_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class OtpCode(Base):
+    """Short-lived OTP verification records for mandatory registration & password reset."""
+
+    __tablename__ = "otp_codes"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    identifier = Column(String(180), nullable=False, index=True)
+    channel = Column(String(16), nullable=False)  # phone | email
+    purpose = Column(String(24), nullable=False, index=True)  # register | reset_password
+    otp_hash = Column(String(64), nullable=False)
+    verified_token = Column(String(64), nullable=True, index=True)
+    is_verified = Column(Boolean, nullable=False, default=False)
+    is_consumed = Column(Boolean, nullable=False, default=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)

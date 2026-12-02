@@ -4,8 +4,8 @@ import json
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db import Base, SessionLocal, engine
-from app.models.listing import Listing
+from app.db import Base, SessionLocal, engine, ensure_schema_migrations
+from app.models.listing import Listing, MandiPrice
 from app.models.trade import Chat, Deal, Logistics, Message, Rating
 from app.models.user import User, UserKycPrivate
 from app.services.security import hash_aadhaar, hash_password, hash_phone_login
@@ -140,17 +140,91 @@ def seed_database(db: Session) -> None:
             "masked_aadhaar": "XXXX-XXXX-3108",
             "aadhaar_seed": "999988883108",
         },
+        {
+            "id": "usr_admin",
+            "name": "KisanSetu Admin",
+            "email": "admin@kisansetu.demo",
+            "phone": "9800000099",
+            "role": "admin",
+            "preferred_language": "en",
+            "photo_url": priya_avatar,
+            "address_line": "KisanSetu Command Center",
+            "district": "Patna",
+            "state": "Bihar",
+            "pincode": "800001",
+            "latitude": 25.5941,
+            "longitude": 85.1376,
+            "is_aadhaar_verified": True,
+            "trust_score": 100,
+            "avg_rating": 5.0,
+            "rating_count": 1,
+            "total_sold_kg": 0.0,
+            "total_bought_kg": 0.0,
+            "total_deals": 0,
+            "masked_aadhaar": "XXXX-XXXX-0099",
+            "aadhaar_seed": "999988880099",
+            "custom_pw": "Admin@1234",
+        },
+        {
+            "id": "usr_mohan",
+            "name": "Mohan Singh",
+            "email": "mohan@kisansetu.demo",
+            "phone": "9800000005",
+            "role": "farmer",
+            "preferred_language": "hi",
+            "photo_url": ramesh_avatar,
+            "address_line": "Phulwari Sharif",
+            "district": "Patna",
+            "state": "Bihar",
+            "pincode": "801505",
+            "latitude": 25.5762,
+            "longitude": 85.0725,
+            "is_aadhaar_verified": True,
+            "trust_score": 84,
+            "avg_rating": 4.7,
+            "rating_count": 9,
+            "total_sold_kg": 1100.0,
+            "total_bought_kg": 0.0,
+            "total_deals": 9,
+            "masked_aadhaar": "XXXX-XXXX-5511",
+            "aadhaar_seed": "999988885511",
+        },
+        {
+            "id": "usr_kavita",
+            "name": "Kavita Farms",
+            "email": "kavita@kisansetu.demo",
+            "phone": "9800000006",
+            "role": "farmer",
+            "preferred_language": "hi",
+            "photo_url": anita_avatar,
+            "address_line": "Fatuha Agri Zone",
+            "district": "Patna",
+            "state": "Bihar",
+            "pincode": "803201",
+            "latitude": 25.5090,
+            "longitude": 85.3050,
+            "is_aadhaar_verified": True,
+            "trust_score": 81,
+            "avg_rating": 4.6,
+            "rating_count": 7,
+            "total_sold_kg": 860.0,
+            "total_bought_kg": 0.0,
+            "total_deals": 7,
+            "masked_aadhaar": "XXXX-XXXX-6622",
+            "aadhaar_seed": "999988886622",
+        },
     ]
 
     for u in users_seed:
         existing_user = db.query(User).filter(User.id == u["id"]).first()
         if not existing_user:
+            pw_hash = hash_password(u["custom_pw"]) if u.get("custom_pw") else demo_pw_hash
             user = User(
                 id=u["id"],
                 name=u["name"],
                 email=u["email"],
                 phone_login_hash=hash_phone_login(u["phone"]),
-                password_hash=demo_pw_hash,
+                password_hash=pw_hash,
                 role=u["role"],
                 preferred_language=u["preferred_language"],
                 photo_url=u["photo_url"],
@@ -177,6 +251,7 @@ def seed_database(db: Session) -> None:
                 masked_aadhaar=u["masked_aadhaar"],
                 aadhaar_hash=hash_aadhaar(u["aadhaar_seed"]) if u["aadhaar_seed"] else None,
                 aadhaar_photo_path=f"private_kyc/{u['id']}_aadhaar.jpg" if u["is_aadhaar_verified"] else None,
+                kyc_status="verified" if u["is_aadhaar_verified"] else "not_submitted",
                 verified_at=now - timedelta(days=30) if u["is_aadhaar_verified"] else None,
             )
             db.add(kyc)
@@ -278,6 +353,70 @@ def seed_database(db: Session) -> None:
             "photos": [mango_img],
             "description": "Retail mart demand: looking for Grade-A ripe mangoes.",
         },
+        {
+            "id": "lst_potato_pool_ramesh",
+            "seller_id": "usr_ramesh",
+            "listing_type": "sell",
+            "crop_name": "Potato (Aloo)",
+            "category": "vegetables",
+            "quality_grade": "A",
+            "quantity_kg": 35.0,
+            "display_unit": "kg",
+            "price_per_kg": 18.0,
+            "min_order_kg": 10.0,
+            "mandi_ref_price_per_kg": 18.0,
+            "harvest_date": "2026-12-02",
+            "photos": [potato_img],
+            "description": "Grade-A fresh washed potatoes from Bihta.",
+        },
+        {
+            "id": "lst_potato_pool_anita",
+            "seller_id": "usr_anita",
+            "listing_type": "sell",
+            "crop_name": "Potato (Aloo)",
+            "category": "vegetables",
+            "quality_grade": "A",
+            "quantity_kg": 40.0,
+            "display_unit": "kg",
+            "price_per_kg": 19.0,
+            "min_order_kg": 10.0,
+            "mandi_ref_price_per_kg": 18.0,
+            "harvest_date": "2026-12-02",
+            "photos": [potato_img],
+            "description": "Sorted Grade-A potatoes ready for pooled dispatch.",
+        },
+        {
+            "id": "lst_potato_pool_mohan",
+            "seller_id": "usr_mohan",
+            "listing_type": "sell",
+            "crop_name": "Potato (Aloo)",
+            "category": "vegetables",
+            "quality_grade": "A",
+            "quantity_kg": 30.0,
+            "display_unit": "kg",
+            "price_per_kg": 19.0,
+            "min_order_kg": 10.0,
+            "mandi_ref_price_per_kg": 18.0,
+            "harvest_date": "2026-12-02",
+            "photos": [potato_img],
+            "description": "Clean Grade-A Phulwari potatoes.",
+        },
+        {
+            "id": "lst_potato_pool_kavita",
+            "seller_id": "usr_kavita",
+            "listing_type": "sell",
+            "crop_name": "Potato (Aloo)",
+            "category": "vegetables",
+            "quality_grade": "A",
+            "quantity_kg": 40.0,
+            "display_unit": "kg",
+            "price_per_kg": 19.5,
+            "min_order_kg": 10.0,
+            "mandi_ref_price_per_kg": 18.0,
+            "harvest_date": "2026-12-02",
+            "photos": [potato_img],
+            "description": "Fatuha farm Grade-A backup potato stock.",
+        },
     ]
 
     for item in listings_seed:
@@ -375,6 +514,7 @@ def seed_database(db: Session) -> None:
 
 def main() -> None:
     Base.metadata.create_all(bind=engine)
+    ensure_schema_migrations()
     db = SessionLocal()
     try:
         seed_database(db)

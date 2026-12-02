@@ -107,7 +107,7 @@ export function VoiceMicButton({
         } ${className}`}
       >
         {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-        <span>{listening ? t("micListening") : label || `🎤 ${t("micTapToSpeak")}`}</span>
+        <span>{listening ? t("micListening") : label || t("micTapToSpeak")}</span>
       </button>
       {fallbackMsg && (
         <span className="mt-1 text-xs text-amber-700" role="status">

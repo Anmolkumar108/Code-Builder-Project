@@ -9,6 +9,7 @@ from app.models.listing import Listing
 from app.models.trade import Chat, Deal, Message
 from app.models.user import User
 from app.schemas.trade import DealCreateRequest, DealOut
+from app.services.pool_matcher import get_available_qty_kg
 from app.services.pricing_units import compute_trust_score
 
 
@@ -109,10 +110,11 @@ def lock_deal(
             status_code=400,
             detail=f"agreed_qty_kg ({payload.agreed_qty_kg}) is below minimum order ({listing.min_order_kg} kg)",
         )
-    if payload.agreed_qty_kg > listing.quantity_kg:
+    avail_kg = get_available_qty_kg(listing)
+    if payload.agreed_qty_kg > avail_kg:
         raise HTTPException(
             status_code=400,
-            detail=f"agreed_qty_kg ({payload.agreed_qty_kg}) exceeds available stock ({listing.quantity_kg} kg)",
+            detail=f"agreed_qty_kg ({payload.agreed_qty_kg}) exceeds unreserved stock ({avail_kg} kg)",
         )
 
     total_amount = round(payload.agreed_qty_kg * payload.agreed_price_per_kg, 2)

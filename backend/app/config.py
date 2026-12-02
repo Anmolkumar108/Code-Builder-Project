@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
     PRIVATE_KYC_DIR: str = "uploads/private_kyc"
     PUBLIC_MEDIA_DIR: str = "uploads/public_media"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASS: str = ""
+    SMTP_FROM: str = ""
+    OTP_DEMO_PREVIEW: bool = True
 
     @property
     def cors_origins_list(self) -> List[str]:

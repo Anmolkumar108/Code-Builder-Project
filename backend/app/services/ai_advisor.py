@@ -122,8 +122,8 @@ CROP_SYNONYMS: Dict[str, str] = {
 }
 
 
-def resolve_mandi_reference(crop_name: str) -> Tuple[str, float, str]:
-    """Look up canonical category, mandi reference price (₹/kg), and demand trend."""
+def resolve_mandi_reference(crop_name: str, db=None) -> Tuple[str, float, str]:
+    """Look up canonical category, mandi reference price (₹/kg), and demand trend (DB override first)."""
     cleaned = crop_name.strip().lower()
     canonical = CROP_SYNONYMS.get(cleaned)
     if not canonical:
@@ -131,6 +131,14 @@ def resolve_mandi_reference(crop_name: str) -> Tuple[str, float, str]:
             if key in cleaned:
                 canonical = target
                 break
+
+    lookup_key = canonical or cleaned
+    if db is not None:
+        from app.models.listing import MandiPrice
+
+        override = db.query(MandiPrice).filter(MandiPrice.crop_key == lookup_key).first()
+        if override:
+            return (override.category, override.mandi_price_per_kg, override.demand_trend)
 
     if canonical and canonical in CROP_CATALOG:
         return CROP_CATALOG[canonical]
@@ -152,9 +160,9 @@ def expand_crop_search_terms(query: str) -> list[str]:
     return terms
 
 
-def suggest_crop_price(crop: str, district: Optional[str] = None) -> dict:
+def suggest_crop_price(crop: str, district: Optional[str] = None, db=None) -> dict:
     """Return AI Fair Price Advisor recommendation for a crop and optional district."""
-    category, mandi_ref, demand_trend = resolve_mandi_reference(crop)
+    category, mandi_ref, demand_trend = resolve_mandi_reference(crop, db=db)
     middleman_est = round(mandi_ref * 0.82, 2)
     suggested_min = round(mandi_ref * 1.09, 1)
     suggested_max = round(mandi_ref * 1.27, 1)

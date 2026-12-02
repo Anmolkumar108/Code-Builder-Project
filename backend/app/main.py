@@ -6,15 +6,35 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
-from app.db import Base, engine
-from app.models import Chat, Deal, Listing, Logistics, Message, Rating, User, UserKycPrivate  # noqa: F401
-from app.routers import ai, auth, chats, deals, listings, logistics, prices, ratings, users
+from app.db import Base, engine, ensure_schema_migrations
+from app.models import (  # noqa: F401
+    AuditLog,
+    Chat,
+    Deal,
+    FarmerLot,
+    FarmerSettlement,
+    Listing,
+    Logistics,
+    LotDispute,
+    MandiPrice,
+    Message,
+    OtpCode,
+    PaymentTransaction,
+    PoolActivityLog,
+    PoolOffer,
+    PoolOrder,
+    Rating,
+    User,
+    UserKycPrivate,
+)
+from app.routers import admin, ai, auth, chats, deals, listings, logistics, lots_payments, pooling, prices, ratings, users
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Ensure database tables and media directories exist on startup
+    # Ensure database tables, schema migrations, and media directories exist on startup
     Base.metadata.create_all(bind=engine)
+    ensure_schema_migrations()
     settings.public_media_path.mkdir(parents=True, exist_ok=True)
     settings.private_kyc_path.mkdir(parents=True, exist_ok=True)
     yield
@@ -48,6 +68,9 @@ app.include_router(chats.router)
 app.include_router(deals.router)
 app.include_router(logistics.router)
 app.include_router(ratings.router)
+app.include_router(admin.router)
+app.include_router(pooling.router)
+app.include_router(lots_payments.router)
 
 
 @app.get("/", include_in_schema=False)

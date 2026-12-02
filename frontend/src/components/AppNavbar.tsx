@@ -11,6 +11,9 @@ import {
   LogIn,
   LogOut,
   ShieldCheck,
+  Shield,
+  Layers,
+  PackageCheck,
 } from "lucide-react";
 import { useT } from "@/i18n/LanguageContext";
 import {
@@ -60,7 +63,12 @@ export function AppNavbar() {
     { href: "/", label: t("navDashboard"), icon: Home },
     { href: "/buy", label: t("navBuy"), icon: ShoppingBag },
     { href: "/sell", label: t("navSell"), icon: Sprout },
+    { href: "/pool/new", label: t("navPool"), icon: Layers },
+    { href: "/farmer/pools", label: t("navFarmerLots"), icon: PackageCheck },
     { href: "/chats", label: t("navChats"), icon: MessageSquare },
+    ...(user?.role === "admin"
+      ? [{ href: "/admin", label: t("navAdmin"), icon: Shield }]
+      : []),
   ];
 
   return (
@@ -153,7 +161,9 @@ export function AppNavbar() {
       </header>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 border-t border-kisan-200 bg-white/95 backdrop-blur md:hidden">
+      <nav
+        className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t border-kisan-200 bg-white/95 backdrop-blur md:hidden"
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));

@@ -40,7 +40,22 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found",
         )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is suspended. Contact KisanSetu Admin.",
+        )
     return user
+
+
+def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Restrict endpoint strictly to Admin users."""
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
+    return current_user
 
 
 def get_optional_current_user(
@@ -89,6 +104,8 @@ def build_user_me(user: User, db: Session) -> UserMe:
         email=user.email,
         phone_masked=mask_phone(kyc.phone_private) if kyc else None,
         masked_aadhaar=kyc.masked_aadhaar if kyc else None,
+        kyc_status=kyc.kyc_status if kyc else ("verified" if user.is_aadhaar_verified else "not_submitted"),
+        is_active=user.is_active,
     )
 
 

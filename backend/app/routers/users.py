@@ -19,9 +19,10 @@ from app.schemas.user import (
     PublicReviewOut,
     UserMe,
 )
+from app.services.aadhaar_ocr import verify_aadhaar_card_image
 from app.services.pricing_units import compute_trust_score
 from app.services.security import hash_aadhaar, is_valid_aadhaar_verhoeff, mask_aadhaar
-from app.services.storage import save_private_kyc
+from app.services.storage import _read_validated_image, save_private_kyc_bytes
 
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -39,11 +40,11 @@ def get_my_profile(
 @router.post("/me/kyc", response_model=KycVerifyResponse)
 async def submit_my_kyc(
     aadhaar_number: str = Form(...),
-    aadhaar_photo: Optional[UploadFile] = File(default=None),
+    aadhaar_photo: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Verify 12-digit Aadhaar via Verhoeff checksum and store KYC privately."""
+    """Verify 12-digit Aadhaar via Verhoeff checksum + OCR card check and store privately."""
     if not is_valid_aadhaar_verhoeff(aadhaar_number):
         raise HTTPException(status_code=400, detail="Invalid 12-digit Aadhaar number (Verhoeff check failed)")
 
@@ -59,17 +60,20 @@ async def submit_my_kyc(
     if existing_other:
         raise HTTPException(status_code=400, detail="Aadhaar number is already verified on another account")
 
+    photo_bytes = await _read_validated_image(aadhaar_photo)
+    ocr_res = verify_aadhaar_card_image(photo_bytes, aadhaar_number)
+
     masked = mask_aadhaar(aadhaar_number)
     kyc = db.query(UserKycPrivate).filter(UserKycPrivate.user_id == current_user.id).first()
     if not kyc:
         kyc = UserKycPrivate(user_id=current_user.id)
         db.add(kyc)
 
-    if aadhaar_photo is not None and aadhaar_photo.filename:
-        kyc.aadhaar_photo_path = await save_private_kyc(aadhaar_photo, current_user.id)
-
+    kyc.aadhaar_photo_path = save_private_kyc_bytes(photo_bytes, aadhaar_photo.filename, current_user.id)
     kyc.masked_aadhaar = masked
     kyc.aadhaar_hash = aadhaar_digest
+    kyc.kyc_status = "verified"
+    kyc.kyc_notes = ocr_res.get("ocr_summary")
     kyc.verified_at = datetime.now(timezone.utc)
 
     current_user.is_aadhaar_verified = True
@@ -87,6 +91,8 @@ async def submit_my_kyc(
         is_aadhaar_verified=True,
         masked_aadhaar=masked,
         trust_score=current_user.trust_score,
+        kyc_status="verified",
+        ocr_summary=ocr_res.get("ocr_summary"),
     )
 
 

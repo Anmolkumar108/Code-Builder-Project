@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import re
+import secrets
 from typing import Optional
 
 import bcrypt
@@ -122,3 +123,35 @@ def hash_aadhaar(aadhaar: str) -> str:
     """Return SHA-256 hex digest of a 12-digit Aadhaar number for duplicate prevention."""
     digits = clean_aadhaar_digits(aadhaar)
     return hashlib.sha256(digits.encode("utf-8")).hexdigest()
+
+
+def is_valid_indian_phone(phone: str) -> bool:
+    """Validate that a normalized phone number is exactly 10 digits."""
+    digits = normalize_phone(phone)
+    return bool(re.fullmatch(r"\d{10}", digits))
+
+
+def validate_strong_password(password: str) -> Optional[str]:
+    """Return an error reason if password fails strong policy, else None."""
+    if len(password) < 8:
+        return "Password must be at least 8 characters long"
+    if not re.search(r"[A-Z]", password):
+        return "Password must contain at least one uppercase letter (A-Z)"
+    if not re.search(r"[a-z]", password):
+        return "Password must contain at least one lowercase letter (a-z)"
+    if not re.search(r"\d", password):
+        return "Password must contain at least one number (0-9)"
+    if not re.search(r"[^A-Za-z0-9]", password):
+        return "Password must contain at least one special character (!@#$%^&*)"
+    return None
+
+
+def generate_otp_code() -> str:
+    """Generate a cryptographically random 6-digit numeric OTP."""
+    return f"{secrets.randbelow(900000) + 100000}"
+
+
+def hash_otp(identifier: str, purpose: str, otp: str) -> str:
+    """Hash OTP bound to normalized identifier and purpose."""
+    raw = f"{identifier.strip().lower()}:{purpose}:{otp.strip()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()

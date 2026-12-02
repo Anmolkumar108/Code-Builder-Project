@@ -17,6 +17,7 @@ class Listing(Base):
     category = Column(String(50), nullable=False, index=True)
     quality_grade = Column(String(10), nullable=False, default="A")
     quantity_kg = Column(Float, nullable=False)
+    reserved_qty_kg = Column(Float, nullable=False, default=0.0)
     display_unit = Column(String(10), nullable=False, default="kg")
     price_per_kg = Column(Float, nullable=False)
     min_order_kg = Column(Float, nullable=False, default=10.0)
@@ -28,3 +29,16 @@ class Listing(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     seller = relationship("User", back_populates="listings")
+
+
+class MandiPrice(Base):
+    """Admin-managed live government mandi reference rates for AI Fair Price Advisor."""
+
+    __tablename__ = "mandi_prices"
+
+    crop_key = Column(String(64), primary_key=True)
+    display_name = Column(String(120), nullable=False)
+    category = Column(String(50), nullable=False, default="vegetables")
+    mandi_price_per_kg = Column(Float, nullable=False)
+    demand_trend = Column(String(20), nullable=False, default="moderate")
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)

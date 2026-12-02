@@ -14,6 +14,8 @@ import {
   Lock,
   Loader2,
   X,
+  Layers,
+  PackageCheck,
 } from "lucide-react";
 import { useT } from "@/i18n/LanguageContext";
 import {
@@ -62,6 +64,10 @@ export default function DashboardPage() {
     const digits = aadhaarNum.replace(/\D/g, "");
     if (!isValidAadhaarVerhoeff(digits)) {
       setKycError(t("verhoeffInvalid"));
+      return;
+    }
+    if (!aadhaarFile) {
+      setKycError(t("aadhaarPhotoRequiredHint"));
       return;
     }
     setKycLoading(true);
@@ -167,6 +173,47 @@ export default function DashboardPage() {
             <h2 className="text-xl font-extrabold text-gray-900">{t("sellCardTitle")}</h2>
             <p className="mt-1 text-sm text-gray-600">{t("sellCardSubtitle")}</p>
           </div>
+        </Link>
+      </section>
+
+      {/* Smart Supply Pooling & Farmer Settlement Shortcuts */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Link
+          href="/pool/new"
+          className="group flex items-center justify-between gap-4 rounded-3xl border border-indigo-200 bg-gradient-to-br from-indigo-50 to-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md"
+        >
+          <div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-800">
+              <Layers className="h-3.5 w-3.5" /> Multi-Farmer Matching
+            </span>
+            <h3 className="mt-2 text-base font-extrabold text-gray-900">
+              {t("smartPoolTitle")}
+            </h3>
+            <p className="mt-0.5 text-xs text-gray-600">{t("smartPoolSubtitle")}</p>
+          </div>
+          <span className="shrink-0 rounded-2xl bg-indigo-700 px-3.5 py-2 text-xs font-extrabold text-white group-hover:bg-indigo-800">
+            {t("createPoolRequest")} →
+          </span>
+        </Link>
+
+        <Link
+          href="/farmer/pools"
+          className="group flex items-center justify-between gap-4 rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-5 shadow-sm transition hover:border-emerald-400 hover:shadow-md"
+        >
+          <div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+              <PackageCheck className="h-3.5 w-3.5" /> Consent & Payouts
+            </span>
+            <h3 className="mt-2 text-base font-extrabold text-gray-900">
+              {t("farmerOffersTitle")}
+            </h3>
+            <p className="mt-0.5 text-xs text-gray-600">
+              Accept/reject pooled buyer offers, upload weighment slips & view net lot payouts.
+            </p>
+          </div>
+          <span className="shrink-0 rounded-2xl bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white group-hover:bg-emerald-800">
+            Open →
+          </span>
         </Link>
       </section>
 
@@ -370,10 +417,14 @@ export default function DashboardPage() {
             />
             <input
               type="file"
+              required
               accept="image/*"
               onChange={(e) => setAadhaarFile(e.target.files?.[0] || null)}
-              className="mb-4 block w-full text-xs text-gray-600"
+              className="mb-2 block w-full text-xs text-gray-600"
             />
+            <p className="mb-4 text-[11px] font-medium text-gray-500">
+              {t("aadhaarPhotoRequiredHint")}
+            </p>
             <button
               type="submit"
               disabled={kycLoading}

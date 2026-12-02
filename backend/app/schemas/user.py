@@ -37,6 +37,8 @@ class UserMe(UserPublic):
     email: Optional[str] = None
     phone_masked: Optional[str] = None
     masked_aadhaar: Optional[str] = None
+    kyc_status: str = "not_submitted"
+    is_active: bool = True
 
 
 class AuthResponse(BaseModel):
@@ -50,13 +52,48 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=4)
 
 
+class SendOtpRequest(BaseModel):
+    identifier: str = Field(..., min_length=3)
+    channel: Literal["phone", "email"]
+    purpose: Literal["register", "reset_password"]
+
+
+class SendOtpResponse(BaseModel):
+    sent: bool = True
+    identifier: str
+    channel: str
+    expires_in_seconds: int = 300
+    delivered_via: str
+    demo_otp: Optional[str] = None
+
+
+class VerifyOtpRequest(BaseModel):
+    identifier: str = Field(..., min_length=3)
+    channel: Literal["phone", "email"]
+    purpose: Literal["register", "reset_password"]
+    otp: str = Field(..., min_length=6, max_length=6)
+
+
+class VerifyOtpResponse(BaseModel):
+    verified: bool = True
+    otp_token: str
+
+
+class ForgotPasswordResetRequest(BaseModel):
+    identifier: str = Field(..., min_length=3)
+    channel: Literal["phone", "email"]
+    otp_token: str = Field(..., min_length=8)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
 class RegisterRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
     role: Literal["farmer", "buyer", "both"] = "farmer"
     preferred_language: str = "hi"
     email: Optional[str] = None
     phone: Optional[str] = None
+    otp_token: str = Field(..., min_length=8)
     address_line: str = Field(..., min_length=2, max_length=300)
     district: str = Field(..., min_length=2, max_length=100)
     state: str = Field(..., min_length=2, max_length=100)
@@ -70,6 +107,8 @@ class KycVerifyResponse(BaseModel):
     is_aadhaar_verified: bool
     masked_aadhaar: str
     trust_score: int
+    kyc_status: str = "verified"
+    ocr_summary: Optional[str] = None
 
 
 class LanguageUpdateRequest(BaseModel):

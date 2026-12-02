@@ -1,20 +1,37 @@
 import type {
+  AdminAuditLogItem,
+  AdminDealItem,
+  AdminMandiPriceItem,
+  AdminOverview,
+  AdminPoolItem,
+  AdminUserItem,
   AuthResponse,
   ChatDetailOut,
   ChatSummaryOut,
   CostPayerType,
   DealOut,
   DeliveryStatusType,
+  FarmerIncomingOffer,
+  FarmerLotItem,
+  FarmerSettlementDashboard,
   ListingOut,
   LogisticsEstimateResponse,
   LogisticsOut,
   MessageOut,
+  PaymentTransactionItem,
+  PoolOfferItem,
+  PoolOrderDetail,
+  PoolPaymentSummary,
+  PoolStrategy,
   PriceSuggestionOut,
   RatingCreateResponse,
+  SendOtpResponse,
   UserMe,
   UserPublicProfileResponse,
   VehicleType,
+  VerifyOtpResponse,
   VoiceListingParseResponse,
+  WeightUnit,
 } from "./types";
 
 export const API_BASE_URL =
@@ -119,6 +136,41 @@ export async function registerUser(formData: FormData): Promise<AuthResponse> {
   return apiFetch<AuthResponse>("/api/auth/register", {
     method: "POST",
     body: formData,
+  });
+}
+
+export async function sendOtp(payload: {
+  identifier: string;
+  channel: "phone" | "email";
+  purpose: "register" | "reset_password";
+}): Promise<SendOtpResponse> {
+  return apiFetch<SendOtpResponse>("/api/auth/send-otp", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyOtp(payload: {
+  identifier: string;
+  channel: "phone" | "email";
+  purpose: "register" | "reset_password";
+  otp: string;
+}): Promise<VerifyOtpResponse> {
+  return apiFetch<VerifyOtpResponse>("/api/auth/verify-otp", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resetPasswordWithOtp(payload: {
+  identifier: string;
+  channel: "phone" | "email";
+  otp_token: string;
+  new_password: string;
+}): Promise<{ reset: boolean; message: string }> {
+  return apiFetch<{ reset: boolean; message: string }>("/api/auth/forgot-password/reset", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 
@@ -349,5 +401,381 @@ export async function submitRating(payload: {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverview> {
+  return apiFetch<AdminOverview>("/api/admin/overview");
+}
+
+export async function fetchAdminUsers(): Promise<AdminUserItem[]> {
+  const res = await apiFetch<{ items: AdminUserItem[] }>("/api/admin/users");
+  return res.items;
+}
+
+export async function fetchAdminKycPhotoBlobUrl(userId: string): Promise<string> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE_URL}/api/admin/kyc-photo/${encodeURIComponent(userId)}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, "Unable to load KYC photo");
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+export async function adminReviewKyc(
+  userId: string,
+  action: "approve" | "reject",
+  notes?: string
+) {
+  return apiFetch<{
+    user_id: string;
+    is_aadhaar_verified: boolean;
+    kyc_status: string;
+    trust_score: number;
+  }>(`/api/admin/users/${encodeURIComponent(userId)}/kyc`, {
+    method: "PATCH",
+    body: JSON.stringify({ action, notes: notes || null }),
+  });
+}
+
+export async function adminToggleUserStatus(userId: string, is_active: boolean) {
+  return apiFetch<{ user_id: string; is_active: boolean }>(
+    `/api/admin/users/${encodeURIComponent(userId)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ is_active }),
+    }
+  );
+}
+
+export async function fetchAdminListings(): Promise<ListingOut[]> {
+  const res = await apiFetch<{ items: ListingOut[] }>("/api/admin/listings");
+  return res.items;
+}
+
+export async function adminUpdateListingStatus(
+  listingId: string,
+  status: "active" | "paused" | "sold_out"
+) {
+  return apiFetch<{ listing_id: string; status: string }>(
+    `/api/admin/listings/${encodeURIComponent(listingId)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }
+  );
+}
+
+export async function adminDeleteListing(listingId: string) {
+  return apiFetch<{ deleted: boolean; listing_id: string }>(
+    `/api/admin/listings/${encodeURIComponent(listingId)}`,
+    { method: "DELETE" }
+  );
+}
+
+export async function fetchAdminDeals(): Promise<AdminDealItem[]> {
+  const res = await apiFetch<{ items: AdminDealItem[] }>("/api/admin/deals");
+  return res.items;
+}
+
+export async function adminUpdateEscrow(
+  dealId: string,
+  escrow_status: "held" | "released" | "disputed"
+) {
+  return apiFetch<{ deal_id: string; escrow_status: string; deal_status: string }>(
+    `/api/admin/deals/${encodeURIComponent(dealId)}/escrow`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ escrow_status }),
+    }
+  );
+}
+
+export async function adminUpdateLogisticsStatus(
+  logisticsId: string,
+  delivery_status: DeliveryStatusType
+) {
+  return apiFetch<{ logistics_id: string; delivery_status: string }>(
+    `/api/admin/logistics/${encodeURIComponent(logisticsId)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ delivery_status }),
+    }
+  );
+}
+
+export async function fetchAdminMandiPrices(): Promise<AdminMandiPriceItem[]> {
+  const res = await apiFetch<{ items: AdminMandiPriceItem[] }>("/api/admin/mandi-prices");
+  return res.items;
+}
+
+export async function adminUpsertMandiPrice(payload: {
+  crop_key: string;
+  display_name: string;
+  category: string;
+  mandi_price_per_kg: number;
+  demand_trend: string;
+}): Promise<AdminMandiPriceItem> {
+  return apiFetch<AdminMandiPriceItem>("/api/admin/mandi-prices", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+// ------------------ SMART SUPPLY POOLING ------------------
+
+export async function createPoolOrder(payload: {
+  crop_name: string;
+  category?: "vegetables" | "grains" | "fruits" | "spices" | "pulses";
+  required_qty: number;
+  unit: WeightUnit;
+  max_price: number;
+  price_unit: WeightUnit;
+  required_grade: "A" | "B" | "Organic" | "any";
+  delivery_address: string;
+  delivery_district: string;
+  delivery_state: string;
+  delivery_lat?: number;
+  delivery_lng?: number;
+  max_distance_km: number;
+  required_delivery_date: string;
+  specifications?: string;
+  strategy: PoolStrategy;
+  negotiation_enabled: boolean;
+  offer_timeout_minutes: number;
+  auto_send_offers: boolean;
+}): Promise<PoolOrderDetail> {
+  return apiFetch<PoolOrderDetail>("/api/pools", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMyPoolOrders(): Promise<PoolOrderDetail[]> {
+  return apiFetch<PoolOrderDetail[]>("/api/pools/my");
+}
+
+export async function fetchPoolOrderDetail(poolId: string): Promise<PoolOrderDetail> {
+  return apiFetch<PoolOrderDetail>(`/api/pools/${encodeURIComponent(poolId)}`);
+}
+
+export async function sendPoolOffers(
+  poolId: string,
+  strategy: PoolStrategy,
+  offerTimeoutMinutes = 60
+): Promise<PoolOrderDetail> {
+  return apiFetch<PoolOrderDetail>(
+    `/api/pools/${encodeURIComponent(poolId)}/send-offers?strategy=${encodeURIComponent(
+      strategy
+    )}&offer_timeout_minutes=${offerTimeoutMinutes}`,
+    { method: "POST" }
+  );
+}
+
+export async function checkPoolTimeouts(poolId: string): Promise<PoolOrderDetail> {
+  return apiFetch<PoolOrderDetail>(`/api/pools/${encodeURIComponent(poolId)}/check-timeouts`, {
+    method: "POST",
+  });
+}
+
+export async function approvePoolMaterialChange(
+  poolId: string,
+  offer_id: string,
+  approve: boolean
+): Promise<PoolOrderDetail> {
+  return apiFetch<PoolOrderDetail>(`/api/pools/${encodeURIComponent(poolId)}/approve-change`, {
+    method: "POST",
+    body: JSON.stringify({ offer_id, approve }),
+  });
+}
+
+export async function confirmPoolOrder(poolId: string): Promise<PoolOrderDetail> {
+  return apiFetch<PoolOrderDetail>(`/api/pools/${encodeURIComponent(poolId)}/confirm`, {
+    method: "POST",
+  });
+}
+
+export async function cancelPoolOrder(poolId: string): Promise<PoolOrderDetail> {
+  return apiFetch<PoolOrderDetail>(`/api/pools/${encodeURIComponent(poolId)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export async function fetchFarmerPoolOffers(): Promise<FarmerIncomingOffer[]> {
+  return apiFetch<FarmerIncomingOffer[]>("/api/pools/farmer-offers");
+}
+
+export async function respondToPoolOffer(
+  offerId: string,
+  payload: {
+    action: "accept" | "reject" | "partial" | "negotiate" | "withdraw";
+    accepted_qty_kg?: number;
+    counter_price_per_kg?: number;
+    note?: string;
+  }
+): Promise<PoolOfferItem> {
+  return apiFetch<PoolOfferItem>(`/api/pools/offers/${encodeURIComponent(offerId)}/respond`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+// ------------------ FARMER LOTS, QUALITY, DISPUTES & PAYMENTS ------------------
+
+export async function fetchFarmerMyLots(): Promise<FarmerLotItem[]> {
+  return apiFetch<FarmerLotItem[]>("/api/lots/farmer/my");
+}
+
+export async function updateLotDelivery(
+  lotId: string,
+  payload: {
+    delivery_status:
+      | "order_accepted"
+      | "preparing"
+      | "ready_for_dispatch"
+      | "dispatched"
+      | "in_transit"
+      | "delivered";
+    delivered_qty_kg?: number;
+    weighment_slip_no?: string;
+    weighment_details?: string;
+    evidence_photos?: string[];
+  }
+): Promise<FarmerLotItem> {
+  return apiFetch<FarmerLotItem>(`/api/lots/${encodeURIComponent(lotId)}/delivery`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyLotQuality(
+  lotId: string,
+  payload: {
+    quality_status: "under_inspection" | "accepted" | "partially_accepted" | "rejected" | "disputed";
+    accepted_qty_kg?: number;
+    rejection_reason?: string;
+    inspection_notes?: string;
+    buyer_acknowledged?: boolean;
+  }
+): Promise<FarmerLotItem> {
+  return apiFetch<FarmerLotItem>(`/api/lots/${encodeURIComponent(lotId)}/verify-quality`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resolveLotDispute(
+  lotId: string,
+  payload: {
+    resolution_type: "replace_lot" | "mutual_price_adjustment" | "return_refund" | "admin_review";
+    proposed_price_per_kg?: number;
+    comment?: string;
+  }
+): Promise<FarmerLotItem> {
+  return apiFetch<FarmerLotItem>(`/api/lots/${encodeURIComponent(lotId)}/dispute/resolve`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function farmerConsentLotDispute(
+  lotId: string,
+  payload: { agree: boolean; response_note?: string }
+): Promise<FarmerLotItem> {
+  return apiFetch<FarmerLotItem>(`/api/lots/${encodeURIComponent(lotId)}/dispute/farmer-consent`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchPoolPaymentSummary(poolId: string): Promise<PoolPaymentSummary> {
+  return apiFetch<PoolPaymentSummary>(`/api/payments/pool/${encodeURIComponent(poolId)}/summary`);
+}
+
+export async function initiatePoolPayment(
+  poolId: string,
+  idempotency_key: string
+): Promise<PaymentTransactionItem> {
+  return apiFetch<PaymentTransactionItem>(
+    `/api/payments/pool/${encodeURIComponent(poolId)}/initiate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ idempotency_key, provider_name: "sandbox_pg" }),
+    }
+  );
+}
+
+export async function sandboxConfirmPayment(
+  paymentId: string,
+  simulate_outcome: "captured" | "failed",
+  payment_method_label = "Sandbox UPI / Test Card"
+): Promise<PaymentTransactionItem> {
+  return apiFetch<PaymentTransactionItem>(
+    `/api/payments/${encodeURIComponent(paymentId)}/sandbox-confirm`,
+    {
+      method: "POST",
+      body: JSON.stringify({ simulate_outcome, payment_method_label }),
+    }
+  );
+}
+
+export async function fetchFarmerSettlementDashboard(): Promise<FarmerSettlementDashboard> {
+  return apiFetch<FarmerSettlementDashboard>("/api/settlements/farmer/dashboard");
+}
+
+// ------------------ ADMIN POOLS, LOTS, DISPUTES & SETTLEMENTS ------------------
+
+export async function fetchAdminPools(): Promise<AdminPoolItem[]> {
+  const res = await apiFetch<{ items: AdminPoolItem[] }>("/api/admin/pools");
+  return res.items;
+}
+
+export async function fetchAdminLots(): Promise<FarmerLotItem[]> {
+  const res = await apiFetch<{ items: FarmerLotItem[] }>("/api/admin/lots");
+  return res.items;
+}
+
+export async function adminResolveDispute(
+  disputeId: string,
+  payload: {
+    resolution_notes: string;
+    action: "approve_refund" | "release_to_farmer" | "apply_deduction";
+    approved_deduction_amount?: number;
+  }
+) {
+  return apiFetch<{ dispute_id: string; status: string; lot_settlement_status: string }>(
+    `/api/admin/disputes/${encodeURIComponent(disputeId)}/resolve`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        resolution_notes: payload.resolution_notes,
+        action: payload.action,
+        approved_deduction_amount: payload.approved_deduction_amount ?? 0,
+      }),
+    }
+  );
+}
+
+export async function adminTriggerSettlementPayout(
+  settlementId: string,
+  idempotency_key: string
+) {
+  return apiFetch<{
+    settlement_id: string;
+    status: string;
+    payout_reference: string;
+    net_payable_amount: number;
+    is_simulated: boolean;
+  }>(`/api/admin/settlements/${encodeURIComponent(settlementId)}/payout`, {
+    method: "POST",
+    body: JSON.stringify({ idempotency_key }),
+  });
+}
+
+export async function fetchAdminAuditLogs(): Promise<AdminAuditLogItem[]> {
+  const res = await apiFetch<{ items: AdminAuditLogItem[] }>("/api/admin/audit-logs");
+  return res.items;
 }
 

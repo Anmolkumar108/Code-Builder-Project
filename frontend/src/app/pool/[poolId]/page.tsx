@@ -1,0 +1,622 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  PackageCheck,
+  RefreshCw,
+  ShieldCheck,
+  Truck,
+  XCircle,
+} from "lucide-react";
+import { LotQualityDisputeModal } from "@/components/LotQualityDisputeModal";
+import {
+  approvePoolMaterialChange,
+  cancelPoolOrder,
+  checkPoolTimeouts,
+  confirmPoolOrder,
+  fetchPoolOrderDetail,
+  fetchPoolPaymentSummary,
+  initiatePoolPayment,
+  sandboxConfirmPayment,
+} from "@/lib/api";
+import type { FarmerLotItem, PoolOrderDetail, PoolPaymentSummary } from "@/lib/types";
+
+export default function PoolOrderDetailPage() {
+  const params = useParams<{ poolId: string }>();
+  const poolId = params.poolId;
+
+  const [pool, setPool] = useState<PoolOrderDetail | null>(null);
+  const [paySummary, setPaySummary] = useState<PoolPaymentSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [inspectingLot, setInspectingLot] = useState<FarmerLotItem | null>(null);
+
+  const loadPool = useCallback(async () => {
+    try {
+      setError(null);
+      const data = await fetchPoolOrderDetail(poolId);
+      setPool(data);
+      if (
+        [
+          "confirmed",
+          "payment_authorized",
+          "in_fulfilment",
+          "partially_completed",
+          "completed",
+        ].includes(data.status)
+      ) {
+        const sum = await fetchPoolPaymentSummary(poolId).catch(() => null);
+        setPaySummary(sum);
+      } else {
+        setPaySummary(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load pool order.");
+    } finally {
+      setLoading(false);
+    }
+  }, [poolId]);
+
+  useEffect(() => {
+    loadPool();
+  }, [loadPool]);
+
+  const handleCheckTimeouts = async () => {
+    setBusyAction("timeouts");
+    try {
+      const updated = await checkPoolTimeouts(poolId);
+      setPool(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Timeout sweep failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleApproveChange = async (offerId: string, approve: boolean) => {
+    setBusyAction(offerId);
+    try {
+      const updated = await approvePoolMaterialChange(poolId, offerId, approve);
+      setPool(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to record decision.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmPool = async () => {
+    setBusyAction("confirm");
+    try {
+      const updated = await confirmPoolOrder(poolId);
+      setPool(updated);
+      const sum = await fetchPoolPaymentSummary(poolId).catch(() => null);
+      setPaySummary(sum);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Cannot confirm pool order.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCancelPool = async () => {
+    setBusyAction("cancel");
+    try {
+      const updated = await cancelPoolOrder(poolId);
+      setPool(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Cannot cancel pool order.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleInitiatePayment = async () => {
+    setBusyAction("pay_init");
+    setError(null);
+    try {
+      const idemKey = `pool_${poolId}_${Date.now()}`;
+      await initiatePoolPayment(poolId, idemKey);
+      await loadPool();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Payment initiation failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSandboxOutcome = async (
+    paymentId: string,
+    outcome: "captured" | "failed"
+  ) => {
+    setBusyAction(`sbx_${outcome}`);
+    setError(null);
+    try {
+      await sandboxConfirmPayment(
+        paymentId,
+        outcome,
+        outcome === "captured" ? "Sandbox UPI / Test Card (Simulated)" : "Simulated Failure"
+      );
+      await loadPool();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sandbox payment update failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="rounded-3xl border border-gray-200 bg-white p-8 text-center text-sm font-semibold text-gray-500">
+        Loading Smart Supply Pool details...
+      </div>
+    );
+  }
+
+  if (!pool) {
+    return (
+      <div className="rounded-3xl border border-red-200 bg-red-50 p-6 text-sm font-semibold text-red-700">
+        {error || "Pool order not found."}
+      </div>
+    );
+  }
+
+  const pct = pool.required_qty_kg
+    ? Math.min(100, Math.round((pool.secured_qty_kg / pool.required_qty_kg) * 100))
+    : 0;
+
+  const pendingMaterialOffers = pool.offers.filter(
+    (o) => o.material_change_flag && !o.buyer_approved_change && o.status === "accepted"
+  );
+
+  const canConfirm =
+    pool.remaining_qty_kg <= 0 &&
+    !pool.needs_buyer_decision &&
+    ["collecting_consent", "ready_for_confirmation"].includes(pool.status);
+
+  return (
+    <div className="space-y-6 pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          href="/pool/new"
+          className="inline-flex items-center gap-1.5 text-xs font-extrabold text-kisan-700 hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" /> Back to Smart Supply Pooling
+        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCheckTimeouts}
+            disabled={busyAction === "timeouts"}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+          >
+            <Clock className="h-3.5 w-3.5" />
+            {busyAction === "timeouts" ? "Checking..." : "Sweep Offer Timeouts"}
+          </button>
+          <button
+            type="button"
+            onClick={loadPool}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-kisan-200 bg-white px-3 py-1.5 text-xs font-bold text-kisan-800 hover:bg-kisan-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh Live Status
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* Live Progress Tracker Header */}
+      <section className="rounded-3xl border border-kisan-200 bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <span className="rounded-full bg-kisan-100 px-3 py-1 text-xs font-extrabold uppercase text-kisan-800">
+              {pool.status.replace(/_/g, " ")}
+            </span>
+            <h1 className="mt-2 text-2xl font-extrabold text-gray-900">
+              {pool.crop_name} Pool Order • {pool.required_qty_kg} kg (Grade {pool.required_grade})
+            </h1>
+            <p className="mt-1 text-xs text-gray-600">
+              Max Budget: ₹{pool.max_price_per_kg}/kg • Delivery: {pool.delivery_address} (
+              {pool.delivery_district}, {pool.delivery_state}) by{" "}
+              <strong>{pool.required_delivery_date}</strong>
+            </p>
+          </div>
+          <div className="rounded-2xl bg-kisan-50 px-4 py-3 text-right">
+            <p className="text-[11px] font-bold uppercase text-kisan-700">Total Estimated Landed Cost</p>
+            <p className="text-2xl font-extrabold text-kisan-900">
+              ₹{pool.total_estimated_landed_cost.toLocaleString("en-IN")}
+            </p>
+            <p className="text-[11px] text-gray-600">
+              Weighted Avg: ₹{pool.weighted_avg_price_per_kg}/kg
+            </p>
+          </div>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="mt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+            <span className="text-kisan-800">
+              Secured: {pool.secured_qty_kg} kg / {pool.required_qty_kg} kg ({pct}%)
+            </span>
+            <span className={pool.remaining_qty_kg > 0 ? "text-amber-700" : "text-emerald-700"}>
+              Remaining: {pool.remaining_qty_kg} kg • Participating Farmers:{" "}
+              {pool.participating_farmers_count}
+            </span>
+          </div>
+          <div className="mt-2 h-3.5 w-full overflow-hidden rounded-full bg-gray-100">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-kisan-600 to-emerald-500 transition-all"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Material Change / Buyer Decision Alert */}
+        {(pool.needs_buyer_decision || pendingMaterialOffers.length > 0) && (
+          <div className="mt-5 rounded-2xl border border-amber-300 bg-amber-50 p-4">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-amber-900">
+              <AlertTriangle className="h-4 w-4 text-amber-700" />
+              Buyer Approval Needed Before Finalizing
+            </div>
+            {pool.decision_reason && (
+              <p className="mt-1 text-xs font-semibold text-amber-800">{pool.decision_reason}</p>
+            )}
+            <div className="mt-3 space-y-2">
+              {pendingMaterialOffers.map((off) => (
+                <div
+                  key={off.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3 text-xs"
+                >
+                  <div>
+                    <p className="font-bold text-gray-900">
+                      {off.farmer_name || off.farmer_id} ({off.accepted_qty_kg} kg @ ₹
+                      {off.farmer_counter_price_per_kg ?? off.offered_price_per_kg}/kg)
+                    </p>
+                    <p className="text-amber-800">
+                      {off.material_change_reason || "Replacement/negotiation altered original terms."}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={busyAction === off.id}
+                      onClick={() => handleApproveChange(off.id, true)}
+                      className="rounded-xl bg-emerald-700 px-3 py-1.5 font-extrabold text-white hover:bg-emerald-800"
+                    >
+                      Approve Revised Terms
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction === off.id}
+                      onClick={() => handleApproveChange(off.id, false)}
+                      className="rounded-xl bg-red-600 px-3 py-1.5 font-extrabold text-white hover:bg-red-700"
+                    >
+                      Decline & Re-Match
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Final Pooled Order Cost Breakdown & Confirm/Cancel */}
+        <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl border border-gray-100 bg-gray-50 p-4 text-xs sm:grid-cols-5">
+          <div>
+            <p className="text-gray-500">Weighted Product Rate</p>
+            <p className="font-extrabold text-gray-900">₹{pool.weighted_avg_price_per_kg}/kg</p>
+          </div>
+          <div>
+            <p className="text-gray-500">Est. Transport</p>
+            <p className="font-extrabold text-gray-900">₹{pool.estimated_transport_cost}</p>
+          </div>
+          <div>
+            <p className="text-gray-500">Handling Charges</p>
+            <p className="font-extrabold text-gray-900">₹{pool.handling_charges}</p>
+          </div>
+          <div>
+            <p className="text-gray-500">Platform Fee</p>
+            <p className="font-extrabold text-gray-900">₹{pool.platform_fee}</p>
+          </div>
+          <div>
+            <p className="text-gray-500">Total Landed Cost</p>
+            <p className="font-extrabold text-kisan-800">₹{pool.total_estimated_landed_cost}</p>
+          </div>
+        </div>
+
+        {!["confirmed", "payment_authorized", "in_fulfilment", "partially_completed", "completed", "cancelled", "expired"].includes(
+          pool.status
+        ) && (
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              type="button"
+              disabled={!canConfirm || busyAction === "confirm"}
+              onClick={handleConfirmPool}
+              className="inline-flex items-center gap-2 rounded-2xl bg-emerald-700 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {busyAction === "confirm"
+                ? "Confirming..."
+                : "Confirm Pooled Order & Lock Farmer Lots"}
+            </button>
+            <button
+              type="button"
+              disabled={busyAction === "cancel"}
+              onClick={handleCancelPool}
+              className="inline-flex items-center gap-2 rounded-2xl border border-red-300 bg-red-50 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-100"
+            >
+              <XCircle className="h-4 w-4" />
+              Cancel Order & Release Reserved Stock
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Protected Payment Summary + Sandbox Payment Gateway Widget */}
+      {paySummary && (
+        <section className="rounded-3xl border border-indigo-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold text-amber-900">
+                <CreditCard className="h-3.5 w-3.5" />
+                SANDBOX / MOCK PAYMENT FLOW (Simulated Gateway — No Real Money / No RBI Nodal Custody)
+              </span>
+              <h2 className="mt-2 text-lg font-extrabold text-gray-900">
+                Protected Order Payment Summary
+              </h2>
+              <p className="mt-0.5 text-xs text-gray-600">{paySummary.compliance_notice}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs font-bold text-gray-500">Total Payable</p>
+              <p className="text-2xl font-extrabold text-indigo-900">
+                ₹{paySummary.total_payable_amount.toLocaleString("en-IN")}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl bg-indigo-50/60 p-3 text-xs">
+              <p className="text-gray-500">Produce Subtotal</p>
+              <p className="font-extrabold text-gray-900">₹{paySummary.subtotal_produce_amount}</p>
+            </div>
+            <div className="rounded-xl bg-indigo-50/60 p-3 text-xs">
+              <p className="text-gray-500">Transport Charges</p>
+              <p className="font-extrabold text-gray-900">₹{paySummary.transport_charges}</p>
+            </div>
+            <div className="rounded-xl bg-indigo-50/60 p-3 text-xs">
+              <p className="text-gray-500">Handling + Platform</p>
+              <p className="font-extrabold text-gray-900">
+                ₹{paySummary.handling_charges} + ₹{paySummary.other_charges}
+              </p>
+            </div>
+            <div className="rounded-xl bg-indigo-50/60 p-3 text-xs">
+              <p className="text-gray-500">Gateway Status</p>
+              <p className="font-extrabold uppercase text-indigo-800">
+                {paySummary.existing_payment ? paySummary.existing_payment.status : "not initiated"}
+              </p>
+            </div>
+          </div>
+
+          {!paySummary.existing_payment && (
+            <button
+              type="button"
+              onClick={handleInitiatePayment}
+              disabled={busyAction === "pay_init"}
+              className="mt-4 inline-flex items-center gap-2 rounded-2xl bg-indigo-700 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-indigo-800"
+            >
+              <CreditCard className="h-4 w-4" />
+              {busyAction === "pay_init"
+                ? "Creating Sandbox Order..."
+                : "Initiate Protected Payment (Sandbox PG)"}
+            </button>
+          )}
+
+          {paySummary.existing_payment &&
+            paySummary.existing_payment.status === "initiated" && (
+              <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 p-4">
+                <span className="text-xs font-bold text-indigo-900">
+                  Order Ref: {paySummary.existing_payment.provider_order_ref} • Choose Sandbox
+                  Gateway Simulation Outcome:
+                </span>
+                <button
+                  type="button"
+                  disabled={busyAction === "sbx_captured"}
+                  onClick={() =>
+                    handleSandboxOutcome(paySummary.existing_payment!.id, "captured")
+                  }
+                  className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-800"
+                >
+                  Simulate Payment Captured (Success)
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction === "sbx_failed"}
+                  onClick={() => handleSandboxOutcome(paySummary.existing_payment!.id, "failed")}
+                  className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700"
+                >
+                  Simulate Payment Failed
+                </button>
+              </div>
+            )}
+
+          {paySummary.existing_payment &&
+            ["captured", "partially_refunded", "refunded"].includes(
+              paySummary.existing_payment.status
+            ) && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-bold text-emerald-900">
+                <span>
+                  Payment Ref: {paySummary.existing_payment.provider_payment_ref} • Mode: SIMULATED
+                  SANDBOX • Refunded: ₹{paySummary.existing_payment.refunded_amount}
+                </span>
+                <span className="uppercase">{paySummary.existing_payment.status}</span>
+              </div>
+            )}
+        </section>
+      )}
+
+      {/* Lot-Wise Delivery & Quality Verification (Once Confirmed) */}
+      {pool.lots.length > 0 && (
+        <section className="rounded-3xl border border-kisan-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-extrabold text-gray-900">
+                Farmer-Wise Independent Lots ({pool.lots.length})
+              </h2>
+              <p className="text-xs text-gray-600">
+                Accept, partially accept, reject, or dispute each farmer&apos;s lot independently.
+                Accepted farmers become eligible for payout immediately without waiting for disputed lots.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            {pool.lots.map((lot) => (
+              <div
+                key={lot.id}
+                className="flex flex-col justify-between rounded-2xl border border-gray-200 bg-gray-50/50 p-4"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="flex items-center gap-1.5 text-sm font-extrabold text-gray-900">
+                        {lot.farmer_name || lot.farmer_id}
+                        {lot.is_aadhaar_verified && (
+                          <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                        )}
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        Agreed: <strong>{lot.agreed_qty_kg} kg</strong> @ ₹
+                        {lot.agreed_price_per_kg}/kg (Grade {lot.agreed_grade})
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-kisan-100 px-2.5 py-0.5 text-[11px] font-extrabold uppercase text-kisan-800">
+                      {lot.quality_status.replace(/_/g, " ")}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-xl bg-white p-2">
+                      <span className="text-gray-500">Delivery:</span>{" "}
+                      <strong className="uppercase">{lot.delivery_status.replace(/_/g, " ")}</strong>
+                    </div>
+                    <div className="rounded-xl bg-white p-2">
+                      <span className="text-gray-500">Settlement:</span>{" "}
+                      <strong className="uppercase">{lot.settlement_status.replace(/_/g, " ")}</strong>
+                    </div>
+                    <div className="rounded-xl bg-white p-2">
+                      <span className="text-gray-500">Accepted / Rejected:</span>{" "}
+                      <strong>
+                        {lot.accepted_qty_kg} / {lot.rejected_qty_kg} kg
+                      </strong>
+                    </div>
+                    <div className="rounded-xl bg-white p-2">
+                      <span className="text-gray-500">Net Farmer Payout:</span>{" "}
+                      <strong>
+                        {lot.settlement ? `₹${lot.settlement.net_payable_amount}` : "Pending"}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {lot.weighment_slip_no && (
+                    <p className="mt-2 text-xs text-gray-600">
+                      <Truck className="mr-1 inline h-3.5 w-3.5 text-kisan-700" />
+                      Weighment Slip #{lot.weighment_slip_no} ({lot.delivered_qty_kg} kg)
+                    </p>
+                  )}
+                  {lot.dispute && (
+                    <p className="mt-2 rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-900">
+                      Dispute ({lot.dispute.status}): {lot.dispute.final_resolution || lot.dispute.reason}
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setInspectingLot(lot)}
+                  className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-2 text-xs font-extrabold text-white hover:bg-kisan-800"
+                >
+                  <PackageCheck className="h-4 w-4" />
+                  Inspect & Verify Quality / Dispute
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Individual Farmer Consent Offers */}
+      <section className="rounded-3xl border border-gray-200 bg-white p-6 shadow-sm">
+        <h2 className="text-base font-extrabold text-gray-900">
+          Individual Farmer Offers & Replacements ({pool.offers.length})
+        </h2>
+        <div className="mt-3 space-y-2.5">
+          {pool.offers.map((off) => (
+            <div
+              key={off.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 p-3.5 text-xs"
+            >
+              <div>
+                <p className="flex items-center gap-1.5 font-extrabold text-gray-900">
+                  {off.farmer_name || off.farmer_id}
+                  {off.is_replacement && (
+                    <span className="rounded-md bg-blue-100 px-2 py-0.5 text-[10px] font-extrabold text-blue-800">
+                      AUTO-REPLACEMENT
+                    </span>
+                  )}
+                </p>
+                <p className="text-gray-500">
+                  {off.farmer_district || "-"} • {off.distance_km ?? 0} km • Requested:{" "}
+                  {off.requested_qty_kg} kg @ ₹{off.offered_price_per_kg}/kg • Accepted:{" "}
+                  <strong>{off.accepted_qty_kg} kg</strong>
+                  {off.farmer_counter_price_per_kg
+                    ? ` (Counter ₹${off.farmer_counter_price_per_kg}/kg)`
+                    : ""}
+                </p>
+              </div>
+              <span className="rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-extrabold uppercase text-gray-800">
+                {off.status}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Meaningful Activity Log */}
+      {pool.activities.length > 0 && (
+        <section className="rounded-3xl border border-gray-200 bg-white p-6 shadow-sm">
+          <h2 className="text-base font-extrabold text-gray-900">Order Progress Updates</h2>
+          <ul className="mt-3 space-y-2 text-xs text-gray-700">
+            {pool.activities.map((act) => (
+              <li key={act.id} className="rounded-xl bg-gray-50 px-3 py-2">
+                <strong className="uppercase text-kisan-800">{act.event_type}:</strong>{" "}
+                {act.message}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {inspectingLot && (
+        <LotQualityDisputeModal
+          lot={inspectingLot}
+          onClose={() => setInspectingLot(null)}
+          onUpdated={() => {
+            loadPool();
+          }}
+        />
+      )}
+    </div>
+  );
+}

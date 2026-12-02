@@ -52,3 +52,11 @@ async def save_private_kyc(upload: UploadFile, user_id: str) -> str:
     content = await _read_validated_image(upload)
     target.write_bytes(content)
     return f"private_kyc/{filename}"
+
+
+def save_private_kyc_bytes(content: bytes, filename_orig: str | None, user_id: str) -> str:
+    """Save pre-validated/OCR-checked Aadhaar image bytes privately."""
+    filename = f"kyc_{user_id}_{uuid.uuid4().hex[:8]}{_safe_suffix(filename_orig)}"
+    target = settings.private_kyc_path / filename
+    target.write_bytes(content)
+    return f"private_kyc/{filename}"

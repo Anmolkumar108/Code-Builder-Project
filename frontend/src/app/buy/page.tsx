@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Search,
   SlidersHorizontal,
@@ -9,11 +10,19 @@ import {
   AlertTriangle,
   Star,
   MapPin,
+  MessageSquare,
   X,
   Loader2,
+  Layers,
 } from "lucide-react";
 import { useT } from "@/i18n/LanguageContext";
-import { fetchListings, getStoredUser, resolveMediaUrl } from "@/lib/api";
+import {
+  fetchListings,
+  getOrCreateChat,
+  getStoredToken,
+  getStoredUser,
+  resolveMediaUrl,
+} from "@/lib/api";
 import { formatPriceByUnit, fromKg } from "@/lib/units";
 import type { ListingOut, UnitType } from "@/lib/types";
 import { VoiceMicButton } from "@/components/VoiceMicButton";
@@ -22,8 +31,13 @@ import { PriceProofBar } from "@/components/PriceProofBar";
 
 export default function BuyMarketplacePage() {
   const { t } = useT();
+  const router = useRouter();
   const [listings, setListings] = useState<ListingOut[]>([]);
   const [loading, setLoading] = useState(true);
+  const [chattingId, setChattingId] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [currentUserName, setCurrentUserName] = useState<string | null>(null);
   const [unit, setUnit] = useState<UnitType>("kg");
   const [listingTypeFilter, setListingTypeFilter] = useState<"all" | "sell" | "buy">("all");
   const [category, setCategory] = useState("all");
@@ -72,8 +86,28 @@ export default function BuyMarketplacePage() {
   );
 
   useEffect(() => {
+    const u = getStoredUser();
+    setCurrentUserId(u?.id || null);
+    setCurrentUserName(u?.name || null);
     void loadListings();
   }, [listingTypeFilter, category, unit, loadListings]);
+
+  const handleQuickChat = async (listingId: string) => {
+    if (!getStoredToken()) {
+      router.push("/auth");
+      return;
+    }
+    setChattingId(listingId);
+    setChatError(null);
+    try {
+      const chat = await getOrCreateChat(listingId);
+      router.push(`/chat/${chat.chat_id}`);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : t("errorGeneric"));
+    } finally {
+      setChattingId(null);
+    }
+  };
 
   const categories = [
     { id: "all", label: t("allCategories") },
@@ -92,7 +126,24 @@ export default function BuyMarketplacePage() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-extrabold text-kisan-900">{t("buyTitle")}</h1>
+        <div>
+          <h1 className="text-2xl font-extrabold text-kisan-900">{t("buyTitle")}</h1>
+          {currentUserName && (
+            <p className="mt-0.5 text-xs text-gray-600">
+              Logged in as <strong className="text-kisan-800">{currentUserName}</strong> •{" "}
+              <Link href="/auth" className="font-bold text-kisan-700 underline">
+                Switch Buyer/Seller Account
+              </Link>
+            </p>
+          )}
+        </div>
+        <Link
+          href="/pool/new"
+          className="inline-flex items-center gap-2 rounded-2xl bg-indigo-700 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-indigo-800"
+        >
+          <Layers className="h-4 w-4" />
+          Need Bulk Supply? Create Smart Pool Request →
+        </Link>
 
         {/* Global Kg / Quintal Toggle */}
         <div
@@ -209,6 +260,12 @@ export default function BuyMarketplacePage() {
         ))}
       </div>
 
+      {chatError && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
+          {chatError}
+        </div>
+      )}
+
       {/* Listings Grid */}
       {loading ? (
         <div className="flex min-h-48 items-center justify-center">
@@ -317,8 +374,32 @@ export default function BuyMarketplacePage() {
                     compact
                   />
 
-                  <div className="mt-auto flex items-center gap-2 pt-1">
+                  <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
                     <ReadAloudButton text={cardSpeech} compact />
+                    {currentUserId !== item.seller.id ? (
+                      <button
+                        type="button"
+                        disabled={chattingId === item.id}
+                        onClick={() => void handleQuickChat(item.id)}
+                        data-testid={`quick-chat-${item.id}`}
+                        className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl border border-kisan-600 bg-kisan-50 px-3 text-xs font-extrabold text-kisan-800 hover:bg-kisan-100 disabled:opacity-60"
+                      >
+                        {chattingId === item.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <MessageSquare className="h-3.5 w-3.5" />
+                        )}
+                        <span>{t("chatNow")}</span>
+                      </button>
+                    ) : (
+                      <Link
+                        href="/chats"
+                        className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-900 hover:bg-amber-100"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <span>Your Crop • Chats</span>
+                      </Link>
+                    )}
                     <Link
                       href={`/listings/${item.id}`}
                       data-testid={`view-listing-${item.id}`}

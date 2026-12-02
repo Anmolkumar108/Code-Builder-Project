@@ -255,7 +255,14 @@ export default function ListingDetailPage() {
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <ReadAloudButton text={detailSpeech} />
-                {!isOwnListing && (
+                {isOwnListing ? (
+                  <div className="flex flex-1 flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+                    <span>{t("yourListingNote")}</span>
+                    <Link href="/buy" className="font-extrabold text-kisan-700 underline">
+                      {t("navBuy")} →
+                    </Link>
+                  </div>
+                ) : (
                   <button
                     type="button"
                     disabled={connecting}

@@ -47,6 +47,22 @@ export interface UserMe extends UserPublic {
   email: string | null;
   phone_masked: string | null;
   masked_aadhaar: string | null;
+  kyc_status?: string;
+  is_active?: boolean;
+}
+
+export interface SendOtpResponse {
+  sent: boolean;
+  identifier: string;
+  channel: "phone" | "email";
+  expires_in_seconds: number;
+  delivered_via: string;
+  demo_otp: string | null;
+}
+
+export interface VerifyOtpResponse {
+  verified: boolean;
+  otp_token: string;
 }
 
 export interface AuthResponse {
@@ -189,5 +205,368 @@ export interface RatingCreateResponse {
   rating_id: string;
   seller_avg_rating: number;
   seller_trust_score: number;
+}
+
+export interface AdminOverview {
+  total_users: number;
+  farmers_count: number;
+  buyers_count: number;
+  verified_kyc_count: number;
+  pending_kyc_count: number;
+  suspended_users_count: number;
+  total_listings: number;
+  active_listings: number;
+  total_volume_kg: number;
+  total_deals: number;
+  locked_deals: number;
+  completed_deals: number;
+  total_gmv: number;
+  escrow_held_amount: number;
+  escrow_released_amount: number;
+  extra_farmer_income: number;
+  logistics_total_cost: number;
+  logistics_counts: Record<string, number>;
+  avg_platform_rating: number;
+  total_ratings: number;
+}
+
+export interface AdminUserItem {
+  id: string;
+  name: string;
+  email: string | null;
+  phone_masked: string | null;
+  role: string;
+  district: string;
+  state: string;
+  is_active: boolean;
+  is_aadhaar_verified: boolean;
+  kyc_status: string;
+  kyc_notes: string | null;
+  masked_aadhaar: string | null;
+  has_kyc_photo: boolean;
+  trust_score: number;
+  avg_rating: number;
+  total_sold_kg: number;
+  total_deals: number;
+  created_at: string;
+}
+
+export interface AdminDealItem {
+  id: string;
+  crop_name: string;
+  buyer_name: string;
+  seller_name: string;
+  agreed_qty_kg: number;
+  agreed_price_per_kg: number;
+  total_amount: number;
+  escrow_status: string;
+  deal_status: string;
+  is_rated: boolean;
+  created_at: string;
+  logistics: {
+    id: string;
+    vehicle_type: string;
+    distance_km: number;
+    transport_cost: number;
+    delivery_status: string;
+    pickup_address: string;
+    drop_address: string;
+  } | null;
+}
+
+export interface AdminMandiPriceItem {
+  crop_key: string;
+  display_name: string;
+  category: CategoryType | string;
+  mandi_price_per_kg: number;
+  demand_trend: "high" | "moderate" | "stable" | string;
+  source: string;
+}
+
+export type WeightUnit = "kg" | "quintal" | "ton";
+export type PoolStrategy = "lowest_cost" | "closest" | "fastest";
+
+export interface PoolMatchAllocation {
+  listing_id: string;
+  farmer_id: string;
+  farmer_name: string;
+  farmer_district: string;
+  is_aadhaar_verified: boolean;
+  trust_score: number;
+  avg_rating: number;
+  quality_grade: string;
+  available_qty_kg: number;
+  allocated_qty_kg: number;
+  unit_price_per_kg: number;
+  distance_km: number;
+  est_transport_share: number;
+  landed_unit_cost: number;
+  harvest_date: string | null;
+}
+
+export interface PoolCombination {
+  strategy: PoolStrategy;
+  label: string;
+  is_confirmed: boolean;
+  fulfillable_qty_kg: number;
+  shortfall_kg: number;
+  farmer_count: number;
+  weighted_avg_price_per_kg: number;
+  estimated_transport_cost: number;
+  handling_charges: number;
+  total_estimated_landed_cost: number;
+  allocations: PoolMatchAllocation[];
+}
+
+export interface PoolOfferItem {
+  id: string;
+  pool_order_id: string;
+  listing_id: string;
+  farmer_id: string;
+  farmer_name: string | null;
+  farmer_district: string | null;
+  is_aadhaar_verified: boolean;
+  trust_score: number;
+  quality_grade: string;
+  requested_qty_kg: number;
+  offered_price_per_kg: number;
+  accepted_qty_kg: number;
+  farmer_counter_price_per_kg: number | null;
+  distance_km: number | null;
+  is_replacement: boolean;
+  replaces_offer_id: string | null;
+  material_change_flag: boolean;
+  material_change_reason: string | null;
+  buyer_approved_change: boolean;
+  status: string;
+  response_deadline: string;
+  farmer_note: string | null;
+  responded_at: string | null;
+}
+
+export interface FarmerIncomingOffer extends PoolOfferItem {
+  crop_name: string;
+  required_grade: string;
+  delivery_district: string;
+  delivery_state: string;
+  required_delivery_date: string;
+  negotiation_enabled: boolean;
+  buyer_name: string;
+  buyer_order_ref: string;
+}
+
+export interface PoolActivityItem {
+  id: string;
+  audience: string;
+  event_type: string;
+  message: string;
+  created_at: string;
+}
+
+export interface LotDisputeItem {
+  id: string;
+  lot_id: string;
+  reason: string;
+  buyer_comments: string | null;
+  farmer_response: string | null;
+  resolution_type: string;
+  proposed_price_per_kg: number | null;
+  buyer_agreed: boolean;
+  farmer_agreed: boolean;
+  approved_adjustment_amount: number;
+  final_resolution: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface FarmerSettlementItem {
+  id: string;
+  lot_id: string;
+  pool_order_id: string;
+  farmer_id: string;
+  gross_accepted_amount: number;
+  approved_deductions: number;
+  platform_commission: number;
+  taxes_and_charges: number;
+  provider_fee: number;
+  net_payable_amount: number;
+  payout_reference: string | null;
+  is_simulated: boolean;
+  status: string;
+  settled_at: string | null;
+  created_at: string;
+}
+
+export interface FarmerLotItem {
+  id: string;
+  pool_order_id: string;
+  pool_offer_id: string;
+  buyer_id: string;
+  farmer_id: string;
+  farmer_name: string | null;
+  buyer_name: string | null;
+  is_aadhaar_verified: boolean;
+  listing_id: string;
+  crop_name: string;
+  agreed_qty_kg: number;
+  agreed_price_per_kg: number;
+  agreed_grade: string;
+  delivery_deadline: string;
+  delivery_status: string;
+  delivered_qty_kg: number | null;
+  weighment_slip_no: string | null;
+  weighment_details: string | null;
+  delivered_at: string | null;
+  evidence_photos: string[];
+  buyer_acknowledged: boolean;
+  quality_status: string;
+  accepted_qty_kg: number;
+  rejected_qty_kg: number;
+  rejection_reason: string | null;
+  inspection_notes: string | null;
+  settlement_status: string;
+  is_replacement_lot: boolean;
+  replaces_lot_id: string | null;
+  dispute: LotDisputeItem | null;
+  settlement: FarmerSettlementItem | null;
+}
+
+export interface PaymentTransactionItem {
+  id: string;
+  pool_order_id: string;
+  provider_name: string;
+  is_simulated: boolean;
+  provider_order_ref: string;
+  provider_payment_ref: string | null;
+  subtotal_produce_amount: number;
+  transport_charges: number;
+  handling_charges: number;
+  other_charges: number;
+  total_payable_amount: number;
+  refunded_amount: number;
+  currency: string;
+  status: string;
+  webhook_signature_verified: boolean;
+  created_at: string;
+}
+
+export interface PoolOrderDetail {
+  id: string;
+  buyer_id: string;
+  buyer_name: string | null;
+  crop_name: string;
+  category: string;
+  required_qty_kg: number;
+  original_qty: number;
+  original_unit: string;
+  max_price_per_kg: number;
+  required_grade: string;
+  delivery_address: string;
+  delivery_district: string;
+  delivery_state: string;
+  max_distance_km: number;
+  required_delivery_date: string;
+  specifications: string | null;
+  strategy: PoolStrategy | string;
+  negotiation_enabled: boolean;
+  secured_qty_kg: number;
+  remaining_qty_kg: number;
+  participating_farmers_count: number;
+  weighted_avg_price_per_kg: number;
+  estimated_transport_cost: number;
+  handling_charges: number;
+  platform_fee: number;
+  total_estimated_landed_cost: number;
+  status: string;
+  needs_buyer_decision: boolean;
+  decision_reason: string | null;
+  expires_at: string;
+  created_at: string;
+  combinations: PoolCombination[];
+  offers: PoolOfferItem[];
+  lots: FarmerLotItem[];
+  payment: PaymentTransactionItem | null;
+  activities: PoolActivityItem[];
+}
+
+export interface PoolPaymentSummary {
+  pool_order_id: string;
+  provider_name: string;
+  is_simulated: boolean;
+  compliance_notice: string;
+  farmer_breakdown: {
+    lot_id: string;
+    farmer_id: string;
+    farmer_name: string;
+    agreed_qty_kg: number;
+    agreed_price_per_kg: number;
+    produce_amount: number;
+  }[];
+  subtotal_produce_amount: number;
+  transport_charges: number;
+  handling_charges: number;
+  other_charges: number;
+  total_payable_amount: number;
+  existing_payment: PaymentTransactionItem | null;
+}
+
+export interface FarmerSettlementDashboard {
+  total_completed_sales_kg: number;
+  total_amount_earned: number;
+  amount_pending_delivery: number;
+  amount_awaiting_acceptance: number;
+  amount_eligible_for_settlement: number;
+  amount_paid: number;
+  disputed_amount: number;
+  transactions: {
+    settlement_id: string;
+    lot_id: string;
+    pool_order_id: string;
+    crop_name: string;
+    buyer_name: string;
+    agreed_qty_kg: number;
+    accepted_qty_kg: number;
+    rejected_qty_kg: number;
+    agreed_price_per_kg: number;
+    delivery_status: string;
+    quality_status: string;
+    gross_accepted_amount: number;
+    approved_deductions: number;
+    platform_commission: number;
+    taxes_and_charges: number;
+    provider_fee: number;
+    net_payable_amount: number;
+    payout_reference: string | null;
+    is_simulated: boolean;
+    status: string;
+    settled_at: string | null;
+  }[];
+}
+
+export interface AdminPoolItem {
+  id: string;
+  buyer_name: string;
+  crop_name: string;
+  required_qty_kg: number;
+  secured_qty_kg: number;
+  weighted_avg_price_per_kg: number;
+  total_estimated_landed_cost: number;
+  status: string;
+  lots_count: number;
+  payment_ref: string | null;
+  payment_status: string;
+  is_simulated: boolean;
+  created_at: string;
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  actor_id: string;
+  actor_role: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  details_json: string | null;
+  created_at: string;
 }
 

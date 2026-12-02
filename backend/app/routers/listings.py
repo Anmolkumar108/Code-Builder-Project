@@ -140,7 +140,7 @@ async def create_listing(
     if min_order_kg > quantity_kg:
         raise HTTPException(status_code=400, detail="min_order cannot exceed total available quantity")
 
-    _, mandi_ref, _ = resolve_mandi_reference(payload.crop_name)
+    _, mandi_ref, _ = resolve_mandi_reference(payload.crop_name, db=db)
 
     listing = Listing(
         seller_id=current_user.id,

@@ -78,7 +78,7 @@ export function ReadAloudButton({
         } ${className}`}
       >
         {speaking ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-        <span>{speaking ? t("stopReading") : `🔊 ${t("readAloud")}`}</span>
+        <span>{speaking ? t("stopReading") : t("readAloud")}</span>
       </button>
       {unsupported && (
         <span className="mt-1 text-xs text-amber-700">{t("ttsUnsupported")}</span>
