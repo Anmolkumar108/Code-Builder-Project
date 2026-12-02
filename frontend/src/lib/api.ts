@@ -8,6 +8,8 @@ import type {
   AuthResponse,
   ChatDetailOut,
   ChatSummaryOut,
+  CopilotChatResponse,
+  CopilotDraftState,
   CostPayerType,
   DealOut,
   DeliveryStatusType,
@@ -75,8 +77,20 @@ export function clearAuthSession(): void {
 
 export function resolveMediaUrl(path?: string | null): string {
   if (!path) return "";
-  if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("data:")) {
+  const lower = path.trim().toLowerCase();
+  if (lower.startsWith("http://") || lower.startsWith("https://")) {
     return path;
+  }
+  if (
+    lower.startsWith("data:image/png;") ||
+    lower.startsWith("data:image/jpeg;") ||
+    lower.startsWith("data:image/jpg;") ||
+    lower.startsWith("data:image/webp;")
+  ) {
+    return path;
+  }
+  if (lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("vbscript:")) {
+    return "";
   }
   if (path.startsWith("/")) {
     return `${API_BASE_URL}${path}`;
@@ -213,6 +227,7 @@ export interface ListingsFilterParams {
   unit?: "kg" | "quintal";
   lat?: number;
   lng?: number;
+  availability?: "all" | "available_now" | "upcoming";
 }
 
 export async function fetchListings(params: ListingsFilterParams = {}): Promise<ListingOut[]> {
@@ -223,6 +238,9 @@ export async function fetchListings(params: ListingsFilterParams = {}): Promise<
   if (params.min_qty && params.min_qty > 0) sp.set("min_qty", String(params.min_qty));
   if (params.max_price && params.max_price > 0) sp.set("max_price", String(params.max_price));
   if (params.unit) sp.set("unit", params.unit);
+  if (params.availability && params.availability !== "all") {
+    sp.set("availability", params.availability);
+  }
   if (params.lat !== undefined && params.lng !== undefined) {
     sp.set("lat", String(params.lat));
     sp.set("lng", String(params.lng));
@@ -777,5 +795,40 @@ export async function adminTriggerSettlementPayout(
 export async function fetchAdminAuditLogs(): Promise<AdminAuditLogItem[]> {
   const res = await apiFetch<{ items: AdminAuditLogItem[] }>("/api/admin/audit-logs");
   return res.items;
+}
+
+// ------------------ SAHAYAK AI COPILOT ------------------
+
+export async function uploadCopilotPhoto(file: File): Promise<{ photo_url: string }> {
+  const fd = new FormData();
+  fd.append("photo", file);
+  return apiFetch<{ photo_url: string }>("/api/ai/upload-photo", {
+    method: "POST",
+    body: fd,
+  });
+}
+
+export async function sendAiCopilotMessage(payload: {
+  message: string;
+  language: string;
+  current_path: string;
+  attached_photos: string[];
+  draft: CopilotDraftState | null;
+}): Promise<CopilotChatResponse> {
+  return apiFetch<CopilotChatResponse>("/api/ai/copilot", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchCropAutoPreview(
+  crop: string,
+  category?: string
+): Promise<{ crop_name: string; category: string; photo_url: string }> {
+  const sp = new URLSearchParams({ crop });
+  if (category) sp.set("category", category);
+  return apiFetch<{ crop_name: string; category: string; photo_url: string }>(
+    `/api/ai/crop-preview?${sp.toString()}`
+  );
 }
 

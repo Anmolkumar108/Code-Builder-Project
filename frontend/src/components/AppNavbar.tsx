@@ -11,7 +11,6 @@ import {
   LogIn,
   LogOut,
   ShieldCheck,
-  Shield,
   Layers,
   PackageCheck,
 } from "lucide-react";
@@ -66,9 +65,6 @@ export function AppNavbar() {
     { href: "/pool/new", label: t("navPool"), icon: Layers },
     { href: "/farmer/pools", label: t("navFarmerLots"), icon: PackageCheck },
     { href: "/chats", label: t("navChats"), icon: MessageSquare },
-    ...(user?.role === "admin"
-      ? [{ href: "/admin", label: t("navAdmin"), icon: Shield }]
-      : []),
   ];
 
   return (

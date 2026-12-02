@@ -19,7 +19,9 @@ class Settings(BaseSettings):
     JWT_SECRET: str = "kisansetu-dev-secret-change-in-production"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days for smooth hackathon/demo UX
-    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    ADMIN_TOKEN_EXPIRE_MINUTES: int = 45
+    ADMIN_ALLOWED_IPS: str = ""
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
     PRIVATE_KYC_DIR: str = "uploads/private_kyc"
     PUBLIC_MEDIA_DIR: str = "uploads/public_media"
     SMTP_HOST: str = ""

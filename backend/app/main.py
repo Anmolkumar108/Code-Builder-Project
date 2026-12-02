@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.db import Base, engine, ensure_schema_migrations
+from app.services.crop_visuals import ensure_all_crop_svgs
 from app.models import (  # noqa: F401
     AuditLog,
     Chat,
@@ -37,6 +38,7 @@ async def lifespan(_app: FastAPI):
     ensure_schema_migrations()
     settings.public_media_path.mkdir(parents=True, exist_ok=True)
     settings.private_kyc_path.mkdir(parents=True, exist_ok=True)
+    ensure_all_crop_svgs()
     yield
 
 
@@ -54,6 +56,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.path.startswith("/api/admin"):
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 # Mount ONLY public_media at /media — private_kyc is NEVER exposed statically
 settings.public_media_path.mkdir(parents=True, exist_ok=True)

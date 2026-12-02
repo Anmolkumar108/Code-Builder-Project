@@ -46,13 +46,20 @@ CROP_SYNONYMS: Dict[str, str] = {
     "tomato": "tomato",
     "टमाटर": "tomato",
     "aloo": "potato",
+    "aaloo": "potato",
+    "aalooo": "potato",
+    "aalu": "potato",
     "alu": "potato",
     "potato": "potato",
+    "patato": "potato",
     "आलू": "potato",
     "pyaaz": "onion",
+    "pyaz": "onion",
     "pyaj": "onion",
+    "pyaaj": "onion",
     "kanda": "onion",
     "onion": "onion",
+    "onyon": "onion",
     "प्याज": "onion",
     "gobhi": "cauliflower",
     "phool gobhi": "cauliflower",
@@ -221,36 +228,31 @@ def parse_voice_listing(transcript: str, language: str = "hi") -> dict:
         else:
             unit = "kg"
 
-    # Detect price + price_unit
+    # Detect price + price_unit on text with quantity removed so quantity never masks price
+    text_for_price = (lower[:qty_match.start()] + " " + lower[qty_match.end():]) if qty_match else lower
     price: Optional[float] = None
     price_unit = "kg"
     price_match = re.search(
-        r"(?:₹|rs\.?|rupaye|rupees|रुपये|@|rate|bhav)?\s*(\d+(?:\.\d+)?)\s*(?:₹|rs\.?|rupaye|rupees|रुपये)?\s*(?:per|prati|/|ka|ki)?\s*(quintal|kwintal|qtl|क्विंटल|kg|kilo|किलो)\b",
-        lower,
+        r"(?:₹|rs\.?|rupaye|rupey|rupay|rupees|rupee|रुपये|रुपए|@|rate|bhav)?\s*(\d+(?:\.\d+)?)\s*(?:₹|rs\.?|rupaye|rupey|rupay|rupees|rupee|रुपये|रुपए)?\s*(?:per|prati|/|ka|ki|ke)?\s*(quintal|kwintal|qtl|क्विंटल|kg|kilo|किलो)\b",
+        text_for_price,
     )
-    # Prefer a second number if the first match overlapped the quantity match
-    all_numbers = re.findall(r"\d+(?:\.\d+)?", lower)
-    if price_match and qty_match and price_match.start() != qty_match.start():
+    all_numbers = re.findall(r"\d+(?:\.\d+)?", text_for_price)
+    if price_match:
         price = float(price_match.group(1))
         p_unit_token = price_match.group(2)
         price_unit = "quintal" if p_unit_token in {"quintal", "kwintal", "qtl", "क्विंटल"} else "kg"
     else:
-        # Look for price phrase like "25 rupaye kilo" or "@ 25" after quantity
         tail = lower[qty_match.end():] if qty_match else lower
         tail_price = re.search(
-            r"(\d+(?:\.\d+)?)\s*(?:₹|rs\.?|rupaye|rupees|रुपये)?\s*(?:per|/|prati)?\s*(quintal|kwintal|qtl|क्विंटल|kg|kilo|किलो)?",
+            r"(\d+(?:\.\d+)?)\s*(?:₹|rs\.?|rupaye|rupey|rupay|rupees|rupee|रुपये|रुपए)?\s*(?:per|/|prati|ke)?\s*(quintal|kwintal|qtl|क्विंटल|kg|kilo|किलो)?",
             tail,
         )
         if tail_price:
             price = float(tail_price.group(1))
             if tail_price.group(2) in {"quintal", "kwintal", "qtl", "क्विंटल"}:
                 price_unit = "quintal"
-        elif len(all_numbers) >= 2:
-            if quantity is None:
-                quantity = float(all_numbers[0])
-            price = float(all_numbers[1])
-        elif len(all_numbers) == 1 and quantity is None:
-            quantity = float(all_numbers[0])
+        elif len(all_numbers) >= 1 and quantity is not None:
+            price = float(all_numbers[0])
 
     confidence = 0.55
     if matched_crop_key:

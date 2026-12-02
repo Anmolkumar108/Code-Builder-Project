@@ -1,7 +1,8 @@
+from datetime import datetime, timezone
 import json
 from typing import Optional
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,8 @@ from app.models.listing import Listing
 from app.models.user import User, UserKycPrivate
 from app.schemas.listing import ListingOut
 from app.schemas.user import UserMe, UserPublic
+from app.services.admin_security import decode_admin_portal_token, enforce_admin_ip_allowlist, is_admin_jti_revoked
+from app.services.crop_visuals import resolve_default_crop_photo
 from app.services.geo_logistics import haversine_km
 from app.services.pricing_units import compute_transparent_pricing, per_kg_to_per_quintal
 from app.services.security import decode_access_token, mask_phone
@@ -30,6 +33,9 @@ def get_current_user(
         )
     user_id = decode_access_token(credentials.credentials)
     if not user_id:
+        admin_payload = decode_admin_portal_token(credentials.credentials)
+        user_id = admin_payload.get("sub") if admin_payload else None
+    if not user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
@@ -48,8 +54,32 @@ def get_current_user(
     return user
 
 
-def require_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Restrict endpoint strictly to Admin users."""
+def require_admin(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    """Restrict endpoint strictly to active Admin users and enforce IP/revocation checks."""
+    enforce_admin_ip_allowlist(request)
+    if not credentials or not credentials.credentials:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin authentication required")
+
+    token = credentials.credentials
+    admin_payload = decode_admin_portal_token(token)
+    if admin_payload:
+        user_id = admin_payload.get("sub")
+        jti = admin_payload.get("jti")
+        if jti and is_admin_jti_revoked(jti):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin session expired or logged out")
+    else:
+        user_id = decode_access_token(token)
+
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired admin token")
+
+    current_user = db.query(User).filter(User.id == user_id).first()
+    if not current_user or not current_user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin account inactive or not found")
     if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -62,13 +92,16 @@ def get_optional_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> Optional[User]:
-    """Resolve user if Authorization header is present, else return None."""
+    """Resolve active user if Authorization header is present, else return None."""
     if not credentials or not credentials.credentials:
         return None
     user_id = decode_access_token(credentials.credentials)
     if not user_id:
         return None
-    return db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user or not user.is_active:
+        return None
+    return user
 
 
 def build_user_public(user: User) -> UserPublic:
@@ -114,13 +147,41 @@ def build_listing_out(
     ref_lat: Optional[float] = None,
     ref_lng: Optional[float] = None,
 ) -> ListingOut:
-    """Serialize Listing with unit conversions, transparent pricing, and public seller."""
+    """Serialize Listing with unit conversions, availability, default photo, and transparent pricing."""
     try:
         photos = json.loads(listing.photos_json or "[]")
         if not isinstance(photos, list):
             photos = []
     except Exception:
         photos = []
+
+    is_legacy_svg = bool(photos) and all(
+        str(p).endswith(".svg") and ("/media/crops/" in str(p) or str(p) in {
+            "/media/potato.svg",
+            "/media/tomato.svg",
+            "/media/brinjal.svg",
+            "/media/wheat.svg",
+            "/media/mango.svg",
+            "/media/turmeric.svg",
+        })
+        for p in photos
+    )
+    if not photos or is_legacy_svg:
+        photos = [resolve_default_crop_photo(listing.crop_name, listing.category)]
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    avail_date = listing.available_from or listing.harvest_date or today_str
+    days_until = 0
+    availability_status = "available_now"
+    try:
+        d_avail = datetime.strptime(avail_date[:10], "%Y-%m-%d").date()
+        d_today = datetime.strptime(today_str, "%Y-%m-%d").date()
+        diff = (d_avail - d_today).days
+        if diff > 0:
+            availability_status = "upcoming"
+            days_until = diff
+    except ValueError:
+        avail_date = today_str
 
     middleman_est, farmer_gain_pct, retail_est, buyer_savings_pct = compute_transparent_pricing(
         listing.price_per_kg,
@@ -153,6 +214,9 @@ def build_listing_out(
         retail_est_price_per_kg=retail_est,
         buyer_savings_pct=buyer_savings_pct,
         harvest_date=listing.harvest_date,
+        available_from=avail_date,
+        availability_status=availability_status,
+        days_until_available=days_until,
         photos=photos,
         description=listing.description,
         distance_km=distance_km,

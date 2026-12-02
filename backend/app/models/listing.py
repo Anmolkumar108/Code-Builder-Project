@@ -23,6 +23,7 @@ class Listing(Base):
     min_order_kg = Column(Float, nullable=False, default=10.0)
     mandi_ref_price_per_kg = Column(Float, nullable=False)
     harvest_date = Column(String(20), nullable=True)
+    available_from = Column(String(20), nullable=True, index=True)
     photos_json = Column(Text, nullable=False, default="[]")
     description = Column(Text, nullable=True)
     status = Column(String(20), nullable=False, default="active", index=True)

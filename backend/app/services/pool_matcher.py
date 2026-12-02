@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 from sqlalchemy.orm import Session, joinedload
 
@@ -136,7 +137,9 @@ def _find_eligible_candidates(
         if lst.price_per_kg > max_price_per_kg:
             continue
 
-        if lst.harvest_date and required_delivery_date and lst.harvest_date > required_delivery_date:
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        eff_avail = (lst.available_from or lst.harvest_date or today_str)[:10]
+        if required_delivery_date and eff_avail > required_delivery_date[:10]:
             continue
 
         dist_km = _estimate_distance_for_listing(
@@ -169,6 +172,10 @@ def _build_combination_for_strategy(
         lst: Listing = item["listing"]
         seller: User = item["seller"]
         dist = item["distance_km"]
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        eff_avail = (lst.available_from or lst.harvest_date or today_str)[:10]
+        is_upcoming = 1 if eff_avail > today_str else 0
+
         est_share = _estimate_farmer_transport_cost(dist, min(item["available_qty_kg"], target_qty_kg))
         unit_transport = est_share / max(min(item["available_qty_kg"], target_qty_kg), 1.0)
         landed_unit = lst.price_per_kg + unit_transport
@@ -176,16 +183,18 @@ def _build_combination_for_strategy(
             (30 if seller.is_aadhaar_verified else 0) + seller.trust_score * 0.2 + seller.avg_rating * 4
         )
         if strategy == "closest":
-            return (dist, landed_unit, reliability_penalty)
+            return (is_upcoming, dist, landed_unit, reliability_penalty)
         if strategy == "fastest":
             return (
+                is_upcoming,
+                eff_avail,
                 0 if seller.is_aadhaar_verified else 1,
                 -(seller.trust_score),
                 dist,
                 lst.price_per_kg,
             )
         # lowest_cost default
-        return (round(landed_unit, 3), lst.price_per_kg, dist, reliability_penalty)
+        return (is_upcoming, round(landed_unit, 3), lst.price_per_kg, dist, reliability_penalty)
 
     ordered = sorted(candidates, key=sort_key)
     remaining = round(target_qty_kg, 3)
@@ -225,6 +234,10 @@ def _build_combination_for_strategy(
                 "est_transport_share": trans_share,
                 "landed_unit_cost": landed_unit,
                 "harvest_date": lst.harvest_date,
+                "available_from": (lst.available_from or lst.harvest_date or datetime.now(timezone.utc).strftime("%Y-%m-%d"))[:10],
+                "availability_status": "upcoming"
+                if (lst.available_from or lst.harvest_date or "")[:10] > datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                else "available_now",
             }
         )
         total_produce_cost += produce_cost

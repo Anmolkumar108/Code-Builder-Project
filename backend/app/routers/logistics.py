@@ -61,6 +61,8 @@ def book_logistics(
 ):
     """Book transport for a locked deal and initialize delivery tracking."""
     deal = _get_authorized_deal(payload.deal_id, current_user.id, db)
+    if deal.deal_status in {"completed", "cancelled"}:
+        raise HTTPException(status_code=400, detail=f"Cannot book logistics for a {deal.deal_status} deal")
     existing = db.query(Logistics).filter(Logistics.deal_id == deal.id).first()
     if existing:
         raise HTTPException(status_code=400, detail="Logistics already booked for this deal")
@@ -116,6 +118,10 @@ def update_logistics_status(
     deal = logistics.deal
     if not deal or current_user.id not in {deal.buyer_id, deal.seller_id}:
         raise HTTPException(status_code=403, detail="Not authorized to update this logistics record")
+    if deal.deal_status == "cancelled":
+        raise HTTPException(status_code=400, detail="Cannot update logistics for a cancelled deal")
+    if (logistics.delivery_status == "delivered" or deal.deal_status == "completed") and payload.delivery_status != "delivered":
+        raise HTTPException(status_code=400, detail="Delivered shipments cannot transition backwards")
 
     logistics.delivery_status = payload.delivery_status
     logistics.updated_at = datetime.now(timezone.utc)

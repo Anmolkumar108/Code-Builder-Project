@@ -230,10 +230,21 @@ export default function ListingDetailPage() {
                 <div className="rounded-2xl bg-gray-50 p-3">
                   <p className="flex items-center gap-1 text-xs text-gray-500">
                     <Calendar className="h-3.5 w-3.5" />
-                    {t("harvestDate")}
+                    Pickup Availability
                   </p>
-                  <p className="mt-1 text-sm font-bold text-gray-900">
-                    {listing.harvest_date || "—"}
+                  <p
+                    className={`mt-1 text-sm font-extrabold ${
+                      listing.availability_status === "upcoming"
+                        ? "text-amber-700"
+                        : "text-emerald-700"
+                    }`}
+                  >
+                    {listing.availability_status === "upcoming"
+                      ? `From ${listing.available_from} (${listing.days_until_available}d)`
+                      : "Available Now"}
+                  </p>
+                  <p className="text-[11px] text-gray-500">
+                    Harvest: {listing.harvest_date || listing.available_from || "—"}
                   </p>
                 </div>
               </div>

@@ -1,15 +1,16 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.db import get_db
-from app.deps import build_listing_out, require_admin
+from app.deps import bearer_scheme, build_listing_out, build_user_me, require_admin
 from app.models.listing import Listing, MandiPrice
 from app.models.pooling import (
     AuditLog,
@@ -17,15 +18,30 @@ from app.models.pooling import (
     FarmerSettlement,
     LotDispute,
     PaymentTransaction,
+    PoolOffer,
     PoolOrder,
 )
-from app.models.trade import Deal, Logistics, Rating
+from app.models.trade import Chat, Deal, Logistics, Message, Rating
 from app.models.user import User, UserKycPrivate
 from app.routers.pooling import serialize_lot
+from app.services.pool_lifecycle import release_offer_reservation
+from app.services.admin_security import (
+    LOCKOUT_SECONDS,
+    MAX_FAILED_ATTEMPTS,
+    check_admin_lockout,
+    clear_admin_failed_attempts,
+    create_admin_portal_token,
+    enforce_admin_ip_allowlist,
+    get_client_ip,
+    record_admin_audit,
+    record_admin_failed_attempt,
+    revoke_admin_token,
+)
 from app.services.ai_advisor import CROP_CATALOG
+from app.services.otp_service import create_and_send_otp, verify_otp_code
 from app.services.payment_provider import get_payment_provider
 from app.services.pricing_units import compute_trust_score
-from app.services.security import mask_phone
+from app.services.security import mask_phone, verify_password
 from app.services.settlement_engine import execute_idempotent_farmer_payout, sync_lot_settlement_record
 
 
@@ -59,6 +75,161 @@ class AdminMandiPriceUpsertRequest(BaseModel):
     category: Literal["vegetables", "grains", "fruits", "spices", "pulses"] = "vegetables"
     mandi_price_per_kg: float = Field(..., gt=0)
     demand_trend: Literal["high", "moderate", "stable"] = "moderate"
+
+
+class AdminPortalLoginRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=120)
+    password: str = Field(..., min_length=4, max_length=120)
+
+
+class AdminPortalVerify2FARequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=120)
+    otp: str = Field(..., min_length=6, max_length=6)
+
+
+# ------------------ DEDICATED HARDENED ADMIN AUTH (2FA + BRUTE-FORCE GUARD) ------------------
+
+@router.post("/auth/login")
+def admin_portal_login_step1(
+    payload: AdminPortalLoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Step 1 of standalone Admin Portal login: brute-force check + password verify + mandatory 2FA OTP."""
+    enforce_admin_ip_allowlist(request)
+    client_ip = get_client_ip(request)
+    ident = payload.identifier.strip().lower()
+    lock_key = f"{client_ip}:{ident}"
+    check_admin_lockout(lock_key)
+
+    user = db.query(User).filter(User.email == ident).first()
+    if not user or user.role != "admin" or not verify_password(payload.password, user.password_hash):
+        attempts = record_admin_failed_attempt(lock_key, db=db, actor_hint=ident, ip=client_ip)
+        remaining = max(0, MAX_FAILED_ATTEMPTS - attempts)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid Admin credentials. {remaining} attempt(s) remaining before 15m lockout.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin account suspended")
+
+    norm_email, demo_otp, delivered_via = create_and_send_otp(
+        db=db,
+        identifier=user.email,
+        channel="email",
+        purpose="admin_2fa",
+    )
+    record_admin_audit(
+        db,
+        admin_id=user.id,
+        action="admin_2fa_otp_issued",
+        entity_type="admin_auth",
+        entity_id=user.id,
+        request=request,
+        details={"delivered_via": delivered_via},
+    )
+    db.commit()
+    return {
+        "requires_2fa": True,
+        "identifier": norm_email,
+        "delivered_via": delivered_via,
+        "expires_in_seconds": 300,
+        "demo_otp": demo_otp,
+    }
+
+
+@router.post("/auth/verify-otp")
+def admin_portal_verify_2fa(
+    payload: AdminPortalVerify2FARequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Step 2 of Admin Portal login: verify 6-digit 2FA OTP and issue scoped 45-min Admin JWT."""
+    enforce_admin_ip_allowlist(request)
+    client_ip = get_client_ip(request)
+    ident = payload.identifier.strip().lower()
+    lock_key = f"{client_ip}:{ident}"
+    check_admin_lockout(lock_key)
+
+    user = db.query(User).filter(User.email == ident, User.role == "admin").first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin account invalid or suspended")
+
+    try:
+        verify_otp_code(
+            db=db,
+            identifier=ident,
+            channel="email",
+            purpose="admin_2fa",
+            otp=payload.otp.strip(),
+        )
+    except HTTPException as exc:
+        record_admin_failed_attempt(lock_key, db=db, actor_hint=ident, ip=client_ip)
+        raise exc
+
+    clear_admin_failed_attempts(lock_key)
+    token, jti, ttl_secs = create_admin_portal_token(user.id)
+    record_admin_audit(
+        db,
+        admin_id=user.id,
+        action="admin_login_2fa_success",
+        entity_type="admin_auth",
+        entity_id=jti,
+        request=request,
+        details={"ttl_seconds": ttl_secs},
+    )
+    db.commit()
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in_seconds": ttl_secs,
+        "user": build_user_me(user, db),
+    }
+
+
+@router.post("/auth/logout")
+def admin_portal_logout(
+    request: Request,
+    admin: User = Depends(require_admin),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    """Immediately revoke the active Admin session token (jti) and write audit entry."""
+    revoked_jti = revoke_admin_token(credentials.credentials) if credentials else None
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action="admin_logout",
+        entity_type="admin_auth",
+        entity_id=revoked_jti or admin.id,
+        request=request,
+    )
+    db.commit()
+    return {"logged_out": True}
+
+
+@router.get("/security/status")
+def admin_security_status(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Return live security posture metrics for the Admin Security Center."""
+    logs = db.query(AuditLog).all()
+    failed_logins = sum(1 for l in logs if l.action in {"admin_login_failed", "admin_login_locked"})
+    lockouts = sum(1 for l in logs if l.action == "admin_login_locked")
+    kyc_views = sum(1 for l in logs if l.action == "admin_viewed_kyc_photo")
+    return {
+        "scoped_jwt_enabled": True,
+        "mandatory_2fa_enabled": True,
+        "token_ttl_minutes": settings.ADMIN_TOKEN_EXPIRE_MINUTES,
+        "max_failed_attempts": MAX_FAILED_ATTEMPTS,
+        "lockout_minutes": LOCKOUT_SECONDS // 60,
+        "ip_allowlist_configured": bool((settings.ADMIN_ALLOWED_IPS or "").strip()),
+        "failed_logins_total": failed_logins,
+        "lockout_events_total": lockouts,
+        "kyc_photo_views_total": kyc_views,
+    }
 
 
 @router.get("/overview")
@@ -111,6 +282,16 @@ def get_admin_overview(
         sum(r.stars for r in ratings) / len(ratings), 2
     ) if ratings else 0.0
 
+    cutoff_24h = datetime.now(timezone.utc) - timedelta(hours=24)
+    new_users_24h = sum(
+        1 for u in users if u.created_at and (u.created_at.replace(tzinfo=timezone.utc) if u.created_at.tzinfo is None else u.created_at) >= cutoff_24h
+    )
+    pools = db.query(PoolOrder).all()
+    open_disputes_count = db.query(LotDispute).filter(LotDispute.status != "resolved").count()
+    settlements = db.query(FarmerSettlement).all()
+    eligible_payouts = [s for s in settlements if s.status == "eligible"]
+    paid_payouts = [s for s in settlements if s.status == "paid"]
+
     return {
         "total_users": len(users),
         "farmers_count": farmers_count,
@@ -118,6 +299,7 @@ def get_admin_overview(
         "verified_kyc_count": verified_kyc,
         "pending_kyc_count": pending_kyc,
         "suspended_users_count": suspended_users,
+        "new_users_24h": new_users_24h,
         "total_listings": len(listings),
         "active_listings": active_listings,
         "total_volume_kg": total_volume_kg,
@@ -132,6 +314,11 @@ def get_admin_overview(
         "logistics_counts": logistics_counts,
         "avg_platform_rating": avg_platform_rating,
         "total_ratings": len(ratings),
+        "total_pools": len(pools),
+        "open_disputes_count": open_disputes_count,
+        "eligible_payouts_count": len(eligible_payouts),
+        "eligible_payouts_amount": round(sum(s.net_payable_amount for s in eligible_payouts), 2),
+        "paid_payouts_amount": round(sum(s.net_payable_amount for s in paid_payouts), 2),
     }
 
 
@@ -143,9 +330,15 @@ def list_admin_users(
     """List all users with KYC moderation metadata (admin-only)."""
     users = db.query(User).order_by(User.created_at.desc()).all()
     kyc_map = {k.user_id: k for k in db.query(UserKycPrivate).all()}
+    cutoff_24h = datetime.now(timezone.utc) - timedelta(hours=24)
     items = []
     for u in users:
         kyc = kyc_map.get(u.id)
+        created_aware = (
+            u.created_at.replace(tzinfo=timezone.utc)
+            if u.created_at and u.created_at.tzinfo is None
+            else u.created_at
+        )
         items.append(
             {
                 "id": u.id,
@@ -165,6 +358,14 @@ def list_admin_users(
                 "avg_rating": round(u.avg_rating, 2),
                 "total_sold_kg": round(u.total_sold_kg, 2),
                 "total_deals": u.total_deals,
+                "registration_ip": u.registration_ip,
+                "last_login_ip": u.last_login_ip,
+                "device_type": u.device_type,
+                "device_model": u.device_model,
+                "device_os": u.device_os,
+                "device_browser": u.device_browser,
+                "last_login_at": u.last_login_at,
+                "is_new_today": bool(created_aware and created_aware >= cutoff_24h),
                 "created_at": u.created_at,
             }
         )
@@ -174,10 +375,11 @@ def list_admin_users(
 @router.get("/kyc-photo/{user_id}")
 def get_admin_kyc_photo(
     user_id: str,
-    _admin: User = Depends(require_admin),
+    request: Request,
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    """Serve private Aadhaar card photo strictly to authenticated Admin reviewers."""
+    """Serve private Aadhaar card photo strictly to authenticated Admin reviewers (audit logged)."""
     kyc = db.query(UserKycPrivate).filter(UserKycPrivate.user_id == user_id).first()
     if not kyc or not kyc.aadhaar_photo_path:
         raise HTTPException(status_code=404, detail="No KYC photo uploaded for this user")
@@ -186,6 +388,17 @@ def get_admin_kyc_photo(
     target = settings.private_kyc_path / rel
     if not target.exists():
         raise HTTPException(status_code=404, detail="KYC image file not found on storage")
+
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action="admin_viewed_kyc_photo",
+        entity_type="user_kyc_private",
+        entity_id=user_id,
+        request=request,
+        details={"masked_aadhaar": kyc.masked_aadhaar},
+    )
+    db.commit()
 
     suffix = target.suffix.lower()
     media_type = "image/png" if suffix == ".png" else "image/webp" if suffix == ".webp" else "image/jpeg"
@@ -196,7 +409,8 @@ def get_admin_kyc_photo(
 def admin_update_kyc_status(
     user_id: str,
     payload: AdminKycActionRequest,
-    _admin: User = Depends(require_admin),
+    request: Request,
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Approve or reject a user's Aadhaar KYC and update Trust Score."""
@@ -226,6 +440,15 @@ def admin_update_kyc_status(
         rating_count=user.rating_count,
         has_location_profile=True,
     )
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action=f"admin_kyc_{payload.action}",
+        entity_type="user",
+        entity_id=user.id,
+        request=request,
+        details={"notes": kyc.kyc_notes, "new_trust_score": user.trust_score},
+    )
     db.commit()
     return {
         "user_id": user.id,
@@ -239,6 +462,7 @@ def admin_update_kyc_status(
 def admin_toggle_user_status(
     user_id: str,
     payload: AdminUserStatusRequest,
+    request: Request,
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -249,6 +473,15 @@ def admin_toggle_user_status(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.is_active = payload.is_active
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action="admin_user_reactivated" if payload.is_active else "admin_user_suspended",
+        entity_type="user",
+        entity_id=user.id,
+        request=request,
+        details={"is_active": payload.is_active},
+    )
     db.commit()
     return {"user_id": user.id, "is_active": user.is_active}
 
@@ -272,7 +505,8 @@ def admin_list_all_listings(
 def admin_update_listing_status(
     listing_id: str,
     payload: AdminListingStatusRequest,
-    _admin: User = Depends(require_admin),
+    request: Request,
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Pause, reactivate, or mark sold_out any marketplace listing."""
@@ -280,6 +514,15 @@ def admin_update_listing_status(
     if not listing:
         raise HTTPException(status_code=404, detail="Listing not found")
     listing.status = payload.status
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action="admin_listing_status_updated",
+        entity_type="listing",
+        entity_id=listing.id,
+        request=request,
+        details={"status": payload.status, "crop": listing.crop_name},
+    )
     db.commit()
     return {"listing_id": listing.id, "status": listing.status}
 
@@ -287,14 +530,25 @@ def admin_update_listing_status(
 @router.delete("/listings/{listing_id}")
 def admin_delete_listing(
     listing_id: str,
-    _admin: User = Depends(require_admin),
+    request: Request,
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Delete a spam or invalid listing."""
     listing = db.query(Listing).filter(Listing.id == listing_id).first()
     if not listing:
         raise HTTPException(status_code=404, detail="Listing not found")
+    crop_name = listing.crop_name
     db.delete(listing)
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action="admin_listing_deleted",
+        entity_type="listing",
+        entity_id=listing_id,
+        request=request,
+        details={"crop": crop_name},
+    )
     db.commit()
     return {"deleted": True, "listing_id": listing_id}
 
@@ -455,6 +709,99 @@ def admin_upsert_mandi_price(
         "category": row.category,
         "mandi_price_per_kg": row.mandi_price_per_kg,
         "demand_trend": row.demand_trend,
+    }
+
+
+@router.delete("/mandi-prices/{crop_key}")
+def admin_delete_mandi_price(
+    crop_key: str,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Remove an admin mandi rate override so crop reverts to baseline catalog."""
+    key = crop_key.strip().lower()
+    row = db.query(MandiPrice).filter(MandiPrice.crop_key == key).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="No admin mandi override found for this crop")
+    db.delete(row)
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action="admin_mandi_override_deleted",
+        entity_type="mandi_price",
+        entity_id=key,
+        request=request,
+    )
+    db.commit()
+    return {"deleted": True, "crop_key": key}
+
+
+@router.post("/pools/{pool_id}/cancel")
+def admin_force_cancel_pool(
+    pool_id: str,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin emergency cancel of a pooled order, releasing all reserved stock."""
+    pool = (
+        db.query(PoolOrder)
+        .options(joinedload(PoolOrder.offers))
+        .filter(PoolOrder.id == pool_id)
+        .first()
+    )
+    if not pool:
+        raise HTTPException(status_code=404, detail="Pool order not found")
+    for off in pool.offers:
+        if off.status in {"accepted", "pending"}:
+            release_offer_reservation(off, db, new_status="cancelled")
+    pool.status = "cancelled"
+    pool.secured_qty_kg = 0.0
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action="admin_pool_cancelled",
+        entity_type="pool_order",
+        entity_id=pool.id,
+        request=request,
+        details={"crop": pool.crop_name},
+    )
+    db.commit()
+    return {"pool_id": pool.id, "status": pool.status}
+
+
+@router.get("/chats")
+def admin_list_trade_chats(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Privacy-safe trade chat oversight (shows room metadata & message count without exposing raw phones)."""
+    chats = (
+        db.query(Chat)
+        .options(
+            joinedload(Chat.listing),
+            joinedload(Chat.buyer),
+            joinedload(Chat.seller),
+            joinedload(Chat.messages),
+        )
+        .order_by(Chat.last_message_at.desc())
+        .limit(50)
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": c.id,
+                "crop_name": c.listing.crop_name if c.listing else "Crop",
+                "buyer_name": c.buyer.name if c.buyer else c.buyer_id,
+                "seller_name": c.seller.name if c.seller else c.seller_id,
+                "messages_count": len(c.messages),
+                "last_message_preview": c.messages[-1].content[:100] if c.messages else None,
+                "last_message_at": c.last_message_at,
+            }
+            for c in chats
+        ]
     }
 
 

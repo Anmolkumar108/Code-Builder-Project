@@ -7,9 +7,11 @@ import { Sparkles, Camera, Loader2, CheckCircle2, TrendingUp } from "lucide-reac
 import { useAppLanguage, useT } from "@/i18n/LanguageContext";
 import {
   createListing,
+  fetchCropAutoPreview,
   getStoredToken,
   getStoredUser,
   parseVoiceListing,
+  resolveMediaUrl,
   suggestCropPrice,
 } from "@/lib/api";
 import type {
@@ -41,8 +43,12 @@ export default function SellCropPage() {
   const [minOrder, setMinOrder] = useState("10");
   const [minOrderUnit, setMinOrderUnit] = useState<UnitType>("kg");
   const [harvestDate, setHarvestDate] = useState("");
+  const [availableFrom, setAvailableFrom] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
   const [description, setDescription] = useState("");
   const [photos, setPhotos] = useState<File[]>([]);
+  const [autoPreviewUrl, setAutoPreviewUrl] = useState<string | null>(null);
 
   const [advisor, setAdvisor] = useState<PriceSuggestionOut | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -56,6 +62,7 @@ export default function SellCropPage() {
     const clean = cropName.trim();
     if (clean.length < 2) {
       setAdvisor(null);
+      setAutoPreviewUrl(null);
       return;
     }
     const timer = setTimeout(() => {
@@ -63,9 +70,12 @@ export default function SellCropPage() {
       suggestCropPrice(clean, user?.district)
         .then((res) => setAdvisor(res))
         .catch(() => setAdvisor(null));
-    }, 350);
+      fetchCropAutoPreview(clean, category)
+        .then((prev) => setAutoPreviewUrl(prev.photo_url))
+        .catch(() => setAutoPreviewUrl(null));
+    }, 280);
     return () => clearTimeout(timer);
-  }, [cropName]);
+  }, [cropName, category]);
 
   const handleVoiceParse = async (spokenText: string) => {
     if (!spokenText.trim()) return;
@@ -126,6 +136,7 @@ export default function SellCropPage() {
       fd.append("min_order", minOrder || "10");
       fd.append("min_order_unit", minOrderUnit);
       if (harvestDate) fd.append("harvest_date", harvestDate);
+      if (availableFrom) fd.append("available_from", availableFrom);
       if (description.trim()) fd.append("description", description.trim());
       for (const file of photos) {
         fd.append("photos", file);
@@ -262,6 +273,31 @@ export default function SellCropPage() {
             />
           </div>
         </div>
+
+        {/* Auto-Matched Product Photo Preview (updates immediately when cropName is entered) */}
+        {autoPreviewUrl && (
+          <div
+            data-testid="auto-crop-photo-preview"
+            className="flex flex-wrap items-center gap-4 rounded-2xl border border-kisan-200 bg-kisan-50/70 p-3.5"
+          >
+            <img
+              src={resolveMediaUrl(autoPreviewUrl)}
+              alt={cropName}
+              className="h-20 w-24 shrink-0 rounded-xl border border-kisan-300 object-cover bg-white shadow-xs"
+            />
+            <div className="min-w-0 flex-1">
+              <span className="inline-block rounded-full bg-kisan-700 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
+                Auto Product Photo Matched
+              </span>
+              <p className="mt-1 text-xs font-bold text-gray-900">
+                Buyers will see this verified crop visual for <strong>{cropName}</strong> automatically if you don&apos;t upload a custom camera photo.
+              </p>
+              <p className="text-[11px] text-gray-500">
+                Optional: upload your own real farm photo below to override.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* AI Fair Price Advisor Card */}
         {advisor && (
@@ -428,6 +464,41 @@ export default function SellCropPage() {
                 <option value="kg">{t("unitKg")}</option>
                 <option value="quintal">{t("unitQuintal")}</option>
               </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-bold text-gray-800">
+              Pickup Available From Date *
+            </label>
+            <input
+              type="date"
+              required
+              value={availableFrom}
+              onChange={(e) => setAvailableFrom(e.target.value)}
+              data-testid="sell-available-from"
+              className="min-h-12 w-full rounded-xl border border-gray-300 px-3 text-sm font-semibold"
+            />
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {[
+                { label: "Ready Today", days: 0 },
+                { label: "+2 Days", days: 2 },
+                { label: "+5 Days", days: 5 },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => {
+                    const dt = new Date(Date.now() + opt.days * 86400000)
+                      .toISOString()
+                      .slice(0, 10);
+                    setAvailableFrom(dt);
+                  }}
+                  className="rounded-lg border border-kisan-200 bg-kisan-50 px-2 py-0.5 text-[11px] font-bold text-kisan-800 hover:bg-kisan-100"
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
 

@@ -88,6 +88,9 @@ export interface ListingOut {
   retail_est_price_per_kg: number;
   buyer_savings_pct: number;
   harvest_date: string | null;
+  available_from: string | null;
+  availability_status: string;
+  days_until_available: number;
   photos: string[];
   description: string | null;
   distance_km: number | null;
@@ -302,6 +305,8 @@ export interface PoolMatchAllocation {
   est_transport_share: number;
   landed_unit_cost: number;
   harvest_date: string | null;
+  available_from: string | null;
+  availability_status: string;
 }
 
 export interface PoolCombination {
@@ -568,5 +573,44 @@ export interface AdminAuditLogItem {
   entity_id: string;
   details_json: string | null;
   created_at: string;
+}
+
+export interface CopilotDraftState {
+  intent: string | null;
+  crop_name: string | null;
+  category: string | null;
+  quantity: number | null;
+  unit: string;
+  price: number | null;
+  price_unit: string;
+  harvest_date: string | null;
+  quality_grade: string;
+  delivery_district: string | null;
+  photos: string[];
+  awaiting_field: string | null;
+  confirmed: boolean;
+}
+
+export interface CopilotActionCard {
+  title: string;
+  subtitle: string;
+  href: string;
+  badge: string | null;
+  photo_url?: string | null;
+  action_type: string;
+  payload: Record<string, unknown> | null;
+}
+
+export interface CopilotChatResponse {
+  reply_text: string;
+  spoken_text: string;
+  detected_intent: string;
+  draft: CopilotDraftState;
+  navigate_to: string | null;
+  action_taken: string | null;
+  cards: CopilotActionCard[];
+  suggestions: string[];
+  requires_auth: boolean;
+  price_warning: string | null;
 }
 

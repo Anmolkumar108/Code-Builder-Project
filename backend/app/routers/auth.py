@@ -1,12 +1,16 @@
-from datetime import datetime, timezone
-from typing import Optional
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import build_user_me
+from app.models.pooling import AuditLog
 from app.models.user import User, UserKycPrivate
+from app.services.admin_security import extract_device_telemetry
+import json
 from app.schemas.user import (
     ALLOWED_LANGUAGES,
     AuthResponse,
@@ -241,6 +245,8 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
     if profile_photo is not None:
         photo_url = await save_public_media(profile_photo, prefix="avatar")
 
+    telemetry = extract_device_telemetry(request)
+
     user = User(
         name=data["name"].strip(),
         email=email,
@@ -264,6 +270,14 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
             rating_count=0,
             has_location_profile=True,
         ),
+        registration_ip=telemetry["ip"],
+        last_login_ip=telemetry["ip"],
+        device_type=telemetry["device_type"],
+        device_model=telemetry["device_model"],
+        device_os=telemetry["device_os"],
+        device_browser=telemetry["device_browser"],
+        user_agent_raw=telemetry["user_agent_raw"],
+        last_login_at=datetime.now(timezone.utc),
     )
     db.add(user)
     db.flush()
@@ -283,6 +297,24 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
         verified_at=datetime.now(timezone.utc) if is_verified else None,
     )
     db.add(kyc_record)
+    db.add(
+        AuditLog(
+            actor_id=user.id,
+            actor_role=user.role,
+            action="user_registered",
+            entity_type="user",
+            entity_id=user.id,
+            details_json=json.dumps({
+                "name": user.name,
+                "ip": telemetry["ip"],
+                "device_type": telemetry["device_type"],
+                "device_model": telemetry["device_model"],
+                "device_os": telemetry["device_os"],
+                "device_browser": telemetry["device_browser"],
+                "kyc_status": kyc_status,
+            }),
+        )
+    )
     db.commit()
     db.refresh(user)
 
@@ -290,10 +322,35 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
     return AuthResponse(access_token=token, user=build_user_me(user, db))
 
 
+_FAILED_LOGIN_ATTEMPTS: Dict[str, List[datetime]] = defaultdict(list)
+_LOGIN_WINDOW_MINUTES = 5
+_LOGIN_MAX_FAILS = 10
+
+
+def _login_throttle_key(request: Request, identifier: str) -> str:
+    ip = request.client.host if request.client else "unknown"
+    return f"{ip}:{identifier.strip().lower()}"
+
+
+def _check_login_throttle(key: str) -> None:
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=_LOGIN_WINDOW_MINUTES)
+    attempts = [t for t in _FAILED_LOGIN_ATTEMPTS.get(key, []) if t > cutoff]
+    _FAILED_LOGIN_ATTEMPTS[key] = attempts
+    if len(attempts) >= _LOGIN_MAX_FAILS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Please wait 5 minutes or use Forgot Password.",
+        )
+
+
 @router.post("/login", response_model=AuthResponse)
-def login_user(payload: LoginRequest, db: Session = Depends(get_db)):
+def login_user(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """Authenticate using email or 10-digit phone number + password."""
     identifier = payload.identifier.strip()
+    throttle_key = _login_throttle_key(request, identifier)
+    _check_login_throttle(throttle_key)
+
     user: Optional[User] = None
 
     if "@" in identifier:
@@ -303,6 +360,7 @@ def login_user(payload: LoginRequest, db: Session = Depends(get_db)):
         user = db.query(User).filter(User.phone_login_hash == phone_hash).first()
 
     if not user or not verify_password(payload.password, user.password_hash):
+        _FAILED_LOGIN_ATTEMPTS[throttle_key].append(datetime.now(timezone.utc))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
@@ -312,6 +370,20 @@ def login_user(payload: LoginRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is suspended. Contact KisanSetu Admin.",
         )
+
+    _FAILED_LOGIN_ATTEMPTS.pop(throttle_key, None)
+
+    telemetry = extract_device_telemetry(request)
+    user.last_login_ip = telemetry["ip"]
+    user.device_type = telemetry["device_type"]
+    user.device_model = telemetry["device_model"]
+    user.device_os = telemetry["device_os"]
+    user.device_browser = telemetry["device_browser"]
+    user.user_agent_raw = telemetry["user_agent_raw"]
+    user.last_login_at = datetime.now(timezone.utc)
+    if not user.registration_ip:
+        user.registration_ip = telemetry["ip"]
+    db.commit()
 
     token = create_access_token(user.id)
     return AuthResponse(access_token=token, user=build_user_me(user, db))

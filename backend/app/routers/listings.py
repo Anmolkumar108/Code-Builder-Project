@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 from typing import List, Optional
 
@@ -11,6 +12,7 @@ from app.models.listing import Listing
 from app.models.user import User
 from app.schemas.listing import ListingCreateRequest, ListingListResponse, ListingOut
 from app.services.ai_advisor import expand_crop_search_terms, resolve_mandi_reference
+from app.services.crop_visuals import resolve_default_crop_photo
 from app.services.pricing_units import price_to_per_kg, to_kg
 from app.services.storage import save_public_media
 
@@ -50,11 +52,16 @@ def list_listings(
     unit: str = Query(default="kg"),
     lat: Optional[float] = Query(default=None),
     lng: Optional[float] = Query(default=None),
+    availability: str = Query(default="all"),
     status_filter: str = Query(default="active", alias="status"),
     db: Session = Depends(get_db),
 ):
     """Search and filter unit-normalized marketplace listings."""
-    query = db.query(Listing).options(joinedload(Listing.seller))
+    query = (
+        db.query(Listing)
+        .options(joinedload(Listing.seller))
+        .filter(Listing.seller.has(User.is_active.is_(True)))
+    )
 
     if status_filter and status_filter != "all":
         query = query.filter(Listing.status == status_filter)
@@ -80,6 +87,9 @@ def list_listings(
 
     listings = query.order_by(Listing.created_at.desc()).all()
     items = [build_listing_out(item, ref_lat=lat, ref_lng=lng) for item in listings]
+
+    if availability in {"available_now", "upcoming"}:
+        items = [x for x in items if x.availability_status == availability]
 
     if lat is not None and lng is not None:
         items.sort(key=lambda x: (x.distance_km is None, x.distance_km or 999999.0))
@@ -125,6 +135,7 @@ async def create_listing(
             "min_order": _parse_required_float(form.get("min_order") or 10.0, "min_order"),
             "min_order_unit": form.get("min_order_unit") or "kg",
             "harvest_date": form.get("harvest_date") or None,
+            "available_from": form.get("available_from") or form.get("harvest_date") or None,
             "description": form.get("description") or None,
             "photos": photo_urls,
         }
@@ -140,6 +151,11 @@ async def create_listing(
     if min_order_kg > quantity_kg:
         raise HTTPException(status_code=400, detail="min_order cannot exceed total available quantity")
 
+    if not photo_urls:
+        photo_urls = [resolve_default_crop_photo(payload.crop_name, payload.category)]
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    avail_date = (payload.available_from or payload.harvest_date or today_str).strip()
     _, mandi_ref, _ = resolve_mandi_reference(payload.crop_name, db=db)
 
     listing = Listing(
@@ -153,7 +169,8 @@ async def create_listing(
         price_per_kg=price_per_kg,
         min_order_kg=min_order_kg,
         mandi_ref_price_per_kg=mandi_ref,
-        harvest_date=payload.harvest_date,
+        harvest_date=payload.harvest_date or avail_date,
+        available_from=avail_date,
         photos_json=json.dumps(photo_urls),
         description=payload.description,
         status="active",
@@ -179,6 +196,6 @@ def get_listing_detail(
         .filter(Listing.id == listing_id)
         .first()
     )
-    if not listing:
+    if not listing or not listing.seller or not listing.seller.is_active:
         raise HTTPException(status_code=404, detail="Listing not found")
     return build_listing_out(listing, ref_lat=lat, ref_lng=lng)

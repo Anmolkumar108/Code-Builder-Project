@@ -8,6 +8,7 @@ from app.db import Base, SessionLocal, engine, ensure_schema_migrations
 from app.models.listing import Listing, MandiPrice
 from app.models.trade import Chat, Deal, Logistics, Message, Rating
 from app.models.user import User, UserKycPrivate
+from app.services.crop_visuals import resolve_default_crop_photo
 from app.services.security import hash_aadhaar, hash_password, hash_phone_login
 
 
@@ -36,12 +37,12 @@ def seed_database(db: Session) -> None:
     suresh_avatar = _ensure_demo_svg("suresh.svg", "Suresh Yadav", "#ef6c00")
     anita_avatar = _ensure_demo_svg("anita.svg", "Anita Devi", "#6a1b9a")
 
-    brinjal_img = _ensure_demo_svg("brinjal.svg", "Fresh Brinjal", "#4a148c")
-    tomato_img = _ensure_demo_svg("tomato.svg", "Farm Tomato", "#c62828")
-    potato_img = _ensure_demo_svg("potato.svg", "Desi Potato", "#8d6e63")
-    wheat_img = _ensure_demo_svg("wheat.svg", "Sharbati Wheat", "#f9a825")
-    turmeric_img = _ensure_demo_svg("turmeric.svg", "Organic Turmeric", "#f57f17")
-    mango_img = _ensure_demo_svg("mango.svg", "Digha Mango", "#ff8f00")
+    brinjal_img = resolve_default_crop_photo("brinjal", "vegetables")
+    tomato_img = resolve_default_crop_photo("tomato", "vegetables")
+    potato_img = resolve_default_crop_photo("potato", "vegetables")
+    wheat_img = resolve_default_crop_photo("wheat", "grains")
+    turmeric_img = resolve_default_crop_photo("turmeric", "spices")
+    mango_img = resolve_default_crop_photo("mango", "fruits")
 
     users_seed = [
         {

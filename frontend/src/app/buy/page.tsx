@@ -41,7 +41,13 @@ export default function BuyMarketplacePage() {
   const [unit, setUnit] = useState<UnitType>("kg");
   const [listingTypeFilter, setListingTypeFilter] = useState<"all" | "sell" | "buy">("all");
   const [category, setCategory] = useState("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [availabilityFilter, setAvailabilityFilter] = useState<"all" | "available_now" | "upcoming">("all");
+  const [searchQuery, setSearchQuery] = useState(() => {
+    if (typeof window !== "undefined") {
+      return new URLSearchParams(window.location.search).get("q") || "";
+    }
+    return "";
+  });
   const [minQty, setMinQty] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [popupOpen, setPopupOpen] = useState(false);
@@ -51,6 +57,7 @@ export default function BuyMarketplacePage() {
       q?: string;
       listingType?: "all" | "sell" | "buy";
       category?: string;
+      availability?: "all" | "available_now" | "upcoming";
       minQty?: string;
       maxPrice?: string;
       unit?: UnitType;
@@ -60,6 +67,7 @@ export default function BuyMarketplacePage() {
       const activeQ = overrides?.q ?? searchQuery;
       const activeType = overrides?.listingType ?? listingTypeFilter;
       const activeCat = overrides?.category ?? category;
+      const activeAvail = overrides?.availability ?? availabilityFilter;
       const activeMinQty = overrides?.minQty ?? minQty;
       const activeMaxPrice = overrides?.maxPrice ?? maxPrice;
       const activeUnit = overrides?.unit ?? unit;
@@ -69,6 +77,7 @@ export default function BuyMarketplacePage() {
           q: activeQ.trim() || undefined,
           listing_type: activeType,
           category: activeCat !== "all" ? activeCat : undefined,
+          availability: activeAvail,
           min_qty: activeMinQty ? Number(activeMinQty) : undefined,
           max_price: activeMaxPrice ? Number(activeMaxPrice) : undefined,
           unit: activeUnit,
@@ -82,7 +91,7 @@ export default function BuyMarketplacePage() {
         setLoading(false);
       }
     },
-    [searchQuery, listingTypeFilter, category, minQty, maxPrice, unit]
+    [searchQuery, listingTypeFilter, category, availabilityFilter, minQty, maxPrice, unit]
   );
 
   useEffect(() => {
@@ -90,7 +99,7 @@ export default function BuyMarketplacePage() {
     setCurrentUserId(u?.id || null);
     setCurrentUserName(u?.name || null);
     void loadListings();
-  }, [listingTypeFilter, category, unit, loadListings]);
+  }, [listingTypeFilter, category, availabilityFilter, unit, loadListings]);
 
   const handleQuickChat = async (listingId: string) => {
     if (!getStoredToken()) {
@@ -242,22 +251,48 @@ export default function BuyMarketplacePage() {
         ))}
       </div>
 
-      {/* Category Pills */}
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {categories.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => setCategory(cat.id)}
-            className={`min-h-11 shrink-0 rounded-full px-4 text-xs font-bold transition ${
-              category === cat.id
-                ? "bg-kisan-700 text-white shadow"
-                : "border border-kisan-200 bg-white text-gray-700 hover:bg-kisan-50"
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
+      {/* Category & Availability Pills */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setCategory(cat.id)}
+              className={`min-h-11 shrink-0 rounded-full px-4 text-xs font-bold transition ${
+                category === cat.id
+                  ? "bg-kisan-700 text-white shadow"
+                  : "border border-kisan-200 bg-white text-gray-700 hover:bg-kisan-50"
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex gap-1.5">
+          {(
+            [
+              { id: "all", label: "All Pickup Dates" },
+              { id: "available_now", label: "Available Now" },
+              { id: "upcoming", label: "Upcoming Harvest" },
+            ] as const
+          ).map((av) => (
+            <button
+              key={av.id}
+              type="button"
+              onClick={() => setAvailabilityFilter(av.id)}
+              data-testid={`availability-${av.id}`}
+              className={`min-h-9 rounded-xl px-3 text-[11px] font-extrabold transition ${
+                availabilityFilter === av.id
+                  ? "bg-emerald-700 text-white shadow-xs"
+                  : "border border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100"
+              }`}
+            >
+              {av.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {chatError && (
@@ -306,6 +341,17 @@ export default function BuyMarketplacePage() {
                   />
                   <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold text-kisan-900 shadow">
                     {item.listing_type === "buy" ? t("navBuy") : t("navSell")} • {item.quality_grade}
+                  </span>
+                  <span
+                    className={`absolute bottom-2.5 left-3 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold shadow ${
+                      item.availability_status === "upcoming"
+                        ? "bg-amber-400 text-amber-950"
+                        : "bg-emerald-600 text-white"
+                    }`}
+                  >
+                    {item.availability_status === "upcoming"
+                      ? `Pickup from ${item.available_from} (${item.days_until_available}d)`
+                      : "Available Now • Pickup Ready"}
                   </span>
                   {item.distance_km !== null && (
                     <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-xs font-semibold text-white">

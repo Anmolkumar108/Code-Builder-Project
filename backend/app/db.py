@@ -38,6 +38,22 @@ def ensure_schema_migrations() -> None:
         user_cols = {col["name"] for col in inspector.get_columns("users")}
         if "is_active" not in user_cols:
             statements.append("ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1")
+        if "registration_ip" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN registration_ip VARCHAR(64)")
+        if "last_login_ip" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN last_login_ip VARCHAR(64)")
+        if "device_type" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN device_type VARCHAR(32)")
+        if "device_model" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN device_model VARCHAR(120)")
+        if "device_os" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN device_os VARCHAR(64)")
+        if "device_browser" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN device_browser VARCHAR(64)")
+        if "user_agent_raw" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN user_agent_raw VARCHAR(400)")
+        if "last_login_at" not in user_cols:
+            statements.append("ALTER TABLE users ADD COLUMN last_login_at DATETIME")
     if "user_kyc_private" in tables:
         kyc_cols = {col["name"] for col in inspector.get_columns("user_kyc_private")}
         if "kyc_status" not in kyc_cols:
@@ -48,6 +64,8 @@ def ensure_schema_migrations() -> None:
         listing_cols = {col["name"] for col in inspector.get_columns("listings")}
         if "reserved_qty_kg" not in listing_cols:
             statements.append("ALTER TABLE listings ADD COLUMN reserved_qty_kg FLOAT NOT NULL DEFAULT 0.0")
+        if "available_from" not in listing_cols:
+            statements.append("ALTER TABLE listings ADD COLUMN available_from VARCHAR(20)")
 
     if statements:
         with engine.begin() as conn:

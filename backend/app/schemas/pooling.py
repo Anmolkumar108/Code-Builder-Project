@@ -46,6 +46,8 @@ class PoolMatchAllocationOut(BaseModel):
     est_transport_share: float
     landed_unit_cost: float
     harvest_date: Optional[str] = None
+    available_from: Optional[str] = None
+    availability_status: str = "available_now"
 
 
 class PoolCombinationOut(BaseModel):

@@ -820,7 +820,7 @@ def cancel_pooled_order(
         raise HTTPException(status_code=404, detail="Pool order not found")
     if pool.buyer_id != current_user.id and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Not authorized to cancel this pool order")
-    if pool.status in {"in_fulfilment", "completed"}:
+    if pool.status in {"in_fulfilment", "completed", "cancelled", "expired"}:
         raise HTTPException(status_code=400, detail=f"Cannot cancel order in status {pool.status}")
 
     offers = db.query(PoolOffer).filter(PoolOffer.pool_order_id == pool.id).all()

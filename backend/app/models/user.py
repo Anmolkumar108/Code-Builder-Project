@@ -34,6 +34,16 @@ class User(Base):
     total_sold_kg = Column(Float, nullable=False, default=0.0)
     total_bought_kg = Column(Float, nullable=False, default=0.0)
     total_deals = Column(Integer, nullable=False, default=0)
+
+    registration_ip = Column(String(64), nullable=True)
+    last_login_ip = Column(String(64), nullable=True)
+    device_type = Column(String(32), nullable=True)
+    device_model = Column(String(120), nullable=True)
+    device_os = Column(String(64), nullable=True)
+    device_browser = Column(String(64), nullable=True)
+    user_agent_raw = Column(String(400), nullable=True)
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     listings = relationship("Listing", back_populates="seller", cascade="all, delete-orphan")

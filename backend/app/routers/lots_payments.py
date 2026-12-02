@@ -163,6 +163,10 @@ def update_lot_delivery(
         raise HTTPException(status_code=404, detail="Lot not found")
     if current_user.id != lot.farmer_id and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Only the assigned farmer can update delivery")
+    if lot.settlement_status == "settled" and payload.delivery_status != "delivered":
+        raise HTTPException(status_code=400, detail="Settled lots cannot revert delivery status")
+    if lot.delivery_status == "delivered" and payload.delivery_status != "delivered":
+        raise HTTPException(status_code=400, detail="Delivered lot cannot transition backwards")
 
     lot.delivery_status = payload.delivery_status
     if payload.delivered_qty_kg is not None:
@@ -555,6 +559,11 @@ def initiate_pool_payment(
         .first()
     )
     if existing_idem:
+        if existing_idem.buyer_id != current_user.id or existing_idem.pool_order_id != pool_order_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Idempotency key belongs to another payment transaction",
+            )
         return PaymentTransactionOut.model_validate(existing_idem)
 
     pool = db.query(PoolOrder).filter(PoolOrder.id == pool_order_id).first()

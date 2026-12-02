@@ -68,6 +68,15 @@ export default function NewPoolOrderPage() {
   const [selectedStrategy, setSelectedStrategy] = useState<PoolStrategy>("lowest_cost");
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const qpCrop = sp.get("crop");
+      const qpQty = sp.get("qty");
+      const qpMaxPrice = sp.get("max_price");
+      if (qpCrop) setCropName(qpCrop);
+      if (qpQty && Number(qpQty) > 0) setRequiredQty(qpQty);
+      if (qpMaxPrice && Number(qpMaxPrice) > 0) setMaxPrice(qpMaxPrice);
+    }
     const user = getStoredUser();
     setLoggedIn(Boolean(user));
     if (user) {
@@ -555,6 +564,11 @@ export default function NewPoolOrderPage() {
                                 <p className="text-[11px] text-gray-500">
                                   {alloc.farmer_district} • {alloc.distance_km} km • Grade{" "}
                                   {alloc.quality_grade} • Trust {alloc.trust_score}
+                                </p>
+                                <p className="mt-0.5 text-[10px] font-bold text-emerald-700">
+                                  {alloc.availability_status === "upcoming"
+                                    ? `Pickup from ${alloc.available_from}`
+                                    : "Ready for Pickup Now"}
                                 </p>
                               </div>
                               <div className="text-right">

@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import SessionLocal, get_db
@@ -54,11 +54,11 @@ manager = ConnectionManager()
 
 
 class MessageCreateRestRequest(BaseModel):
-    message_type: str = "text"
-    content: str
+    message_type: Literal["text", "offer", "call_signal"] = "text"
+    content: str = Field(..., min_length=1, max_length=2000)
     source_lang: Optional[str] = None
-    offer_qty_kg: Optional[float] = None
-    offer_price_per_kg: Optional[float] = None
+    offer_qty_kg: Optional[float] = Field(default=None, gt=0)
+    offer_price_per_kg: Optional[float] = Field(default=None, gt=0)
 
 
 def _get_chat_for_participant(chat_id: str, user_id: str, db: Session) -> Chat:
@@ -105,15 +105,26 @@ def _create_and_save_message(
     offer_qty_kg: Optional[float] = None,
     offer_price_per_kg: Optional[float] = None,
 ) -> Message:
-    allowed_types = {"text", "offer", "call_signal", "system"}
-    msg_type = message_type if message_type in allowed_types else "text"
+    allowed_types = {"text", "offer", "call_signal"}
+    if message_type not in allowed_types:
+        raise HTTPException(status_code=400, detail=f"Unsupported message_type: {message_type}")
+    clean_content = content.strip()
+    if not clean_content or len(clean_content) > 2000:
+        raise HTTPException(status_code=400, detail="Message content must be between 1 and 2000 characters")
+    msg_type = message_type
+    if msg_type == "offer":
+        if offer_qty_kg is None or offer_qty_kg <= 0 or offer_price_per_kg is None or offer_price_per_kg <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Offer messages require positive offer_qty_kg and offer_price_per_kg",
+            )
     offer_status = "pending" if msg_type == "offer" else None
 
     msg = Message(
         chat_id=chat.id,
         sender_id=sender_id,
         message_type=msg_type,
-        content=content,
+        content=clean_content,
         source_lang=source_lang,
         offer_qty_kg=offer_qty_kg if msg_type == "offer" else None,
         offer_price_per_kg=offer_price_per_kg if msg_type == "offer" else None,
@@ -308,7 +319,7 @@ async def chat_websocket(websocket: WebSocket, chat_id: str, token: Optional[str
     try:
         chat = db.query(Chat).filter(Chat.id == chat_id).first()
         sender = db.query(User).filter(User.id == user_id).first()
-        if not chat or not sender or user_id not in {chat.buyer_id, chat.seller_id}:
+        if not chat or not sender or not sender.is_active or user_id not in {chat.buyer_id, chat.seller_id}:
             await websocket.close(code=1008)
             return
         sender_lang = sender.preferred_language
@@ -319,13 +330,20 @@ async def chat_websocket(websocket: WebSocket, chat_id: str, token: Optional[str
     try:
         while True:
             raw = await websocket.receive_json()
-            msg_type = raw.get("message_type", "text")
+            msg_type = str(raw.get("message_type", "text")).strip()
+            if msg_type not in {"text", "offer", "call_signal"}:
+                await websocket.send_json({"error": "Invalid message_type"})
+                continue
+
             content = str(raw.get("content", "")).strip()
             if not content and msg_type == "offer":
                 qty = raw.get("offer_qty_kg", 0)
                 price = raw.get("offer_price_per_kg", 0)
                 content = f"Offer: {qty} kg @ ₹{price}/kg"
             if not content:
+                continue
+            if len(content) > 2000:
+                await websocket.send_json({"error": "Message content exceeds 2000 characters"})
                 continue
 
             source_lang = str(raw.get("source_lang") or sender_lang or "hi")
@@ -336,6 +354,11 @@ async def chat_websocket(websocket: WebSocket, chat_id: str, token: Optional[str
                 parsed_price = float(offer_price) if offer_price is not None else None
             except (TypeError, ValueError):
                 await websocket.send_json({"error": "Invalid numeric offer values"})
+                continue
+            if msg_type == "offer" and (
+                parsed_qty is None or parsed_qty <= 0 or parsed_price is None or parsed_price <= 0
+            ):
+                await websocket.send_json({"error": "Offer requires positive offer_qty_kg and offer_price_per_kg"})
                 continue
 
             db_sess = SessionLocal()

@@ -104,6 +104,7 @@ def verify_otp_code(
         .filter(
             OtpCode.identifier == norm_id,
             OtpCode.purpose == purpose,
+            OtpCode.is_verified.is_(False),
             OtpCode.is_consumed.is_(False),
         )
         .order_by(OtpCode.created_at.desc())

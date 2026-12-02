@@ -24,6 +24,9 @@ class ListingOut(BaseModel):
     retail_est_price_per_kg: float
     buyer_savings_pct: float
     harvest_date: Optional[str] = None
+    available_from: Optional[str] = None
+    availability_status: str = "available_now"
+    days_until_available: int = 0
     photos: List[str] = Field(default_factory=list)
     description: Optional[str] = None
     distance_km: Optional[float] = None
@@ -48,6 +51,7 @@ class ListingCreateRequest(BaseModel):
     min_order: float = Field(default=10.0, gt=0)
     min_order_unit: Literal["kg", "quintal"] = "kg"
     harvest_date: Optional[str] = None
+    available_from: Optional[str] = None
     description: Optional[str] = None
     photos: List[str] = Field(default_factory=list)
 
