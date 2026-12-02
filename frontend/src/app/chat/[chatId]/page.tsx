@@ -21,6 +21,7 @@ import { useAppLanguage, useT } from "@/i18n/LanguageContext";
 import {
   completeDeal,
   fetchChatDetail,
+  fetchMe,
   getStoredToken,
   getStoredUser,
   listMyDeals,
@@ -28,6 +29,7 @@ import {
   requestMaskedCall,
   resolveMediaUrl,
   respondToOffer,
+  saveAuthSession,
   sendChatMessageRest,
   translateText,
   WS_BASE_URL,
@@ -66,6 +68,18 @@ export default function ChatRoomPage() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const translateAttemptedRef = useRef<Set<string>>(new Set());
+
+  const syncMeSession = useCallback(async () => {
+    const token = getStoredToken();
+    if (!token) return;
+    try {
+      const freshMe = await fetchMe();
+      saveAuthSession(token, freshMe);
+    } catch {
+      // ignore offline
+    }
+  }, []);
 
   const refreshDeals = useCallback(async () => {
     try {
@@ -138,19 +152,26 @@ export default function ChatRoomPage() {
   // Auto-translate messages when enabled
   useEffect(() => {
     if (!autoTranslate) return;
-    const pending = messages.filter(
-      (m) => m.message_type === "text" && !translations[`${m.id}:${language}`]
-    );
+    const pending = messages.filter((m) => {
+      const cacheKey = `${m.id}:${language}`;
+      return (
+        m.message_type === "text" &&
+        !translations[cacheKey] &&
+        !translateAttemptedRef.current.has(cacheKey)
+      );
+    });
     if (pending.length === 0) return;
 
     let cancelled = false;
     pending.forEach((m) => {
+      const cacheKey = `${m.id}:${language}`;
+      translateAttemptedRef.current.add(cacheKey);
       translateText(m.content, language)
         .then((translated) => {
           if (!cancelled) {
             setTranslations((prev) => ({
               ...prev,
-              [`${m.id}:${language}`]: translated,
+              [cacheKey]: translated,
             }));
           }
         })
@@ -270,6 +291,7 @@ export default function ChatRoomPage() {
       if (me && me.id === completed.buyer_id && !completed.is_rated) {
         setRatingOpen(true);
       }
+      void syncMeSession();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("errorGeneric"));
     } finally {
@@ -658,9 +680,12 @@ export default function ChatRoomPage() {
           onClose={() => setLogisticsOpen(false)}
           onUpdated={(log) => {
             void refreshDeals();
-            if (log.delivery_status === "delivered" && isBuyer && !deal.is_rated) {
-              setLogisticsOpen(false);
-              setRatingOpen(true);
+            if (log.delivery_status === "delivered") {
+              void syncMeSession();
+              if (isBuyer && !deal.is_rated) {
+                setLogisticsOpen(false);
+                setRatingOpen(true);
+              }
             }
           }}
         />
@@ -676,6 +701,7 @@ export default function ChatRoomPage() {
             setRatingOpen(false);
             setRatingSuccess(true);
             void refreshDeals();
+            void syncMeSession();
           }}
         />
       )}

@@ -25,6 +25,7 @@ export default function BuyMarketplacePage() {
   const [listings, setListings] = useState<ListingOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [unit, setUnit] = useState<UnitType>("kg");
+  const [listingTypeFilter, setListingTypeFilter] = useState<"all" | "sell" | "buy">("all");
   const [category, setCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [minQty, setMinQty] = useState("");
@@ -34,6 +35,7 @@ export default function BuyMarketplacePage() {
   const loadListings = useCallback(
     async (overrides?: {
       q?: string;
+      listingType?: "all" | "sell" | "buy";
       category?: string;
       minQty?: string;
       maxPrice?: string;
@@ -42,6 +44,7 @@ export default function BuyMarketplacePage() {
       setLoading(true);
       const user = getStoredUser();
       const activeQ = overrides?.q ?? searchQuery;
+      const activeType = overrides?.listingType ?? listingTypeFilter;
       const activeCat = overrides?.category ?? category;
       const activeMinQty = overrides?.minQty ?? minQty;
       const activeMaxPrice = overrides?.maxPrice ?? maxPrice;
@@ -50,7 +53,7 @@ export default function BuyMarketplacePage() {
       try {
         const items = await fetchListings({
           q: activeQ.trim() || undefined,
-          listing_type: "sell",
+          listing_type: activeType,
           category: activeCat !== "all" ? activeCat : undefined,
           min_qty: activeMinQty ? Number(activeMinQty) : undefined,
           max_price: activeMaxPrice ? Number(activeMaxPrice) : undefined,
@@ -65,12 +68,12 @@ export default function BuyMarketplacePage() {
         setLoading(false);
       }
     },
-    [searchQuery, category, minQty, maxPrice, unit]
+    [searchQuery, listingTypeFilter, category, minQty, maxPrice, unit]
   );
 
   useEffect(() => {
     void loadListings();
-  }, [category, unit, loadListings]);
+  }, [listingTypeFilter, category, unit, loadListings]);
 
   const categories = [
     { id: "all", label: t("allCategories") },
@@ -131,11 +134,6 @@ export default function BuyMarketplacePage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            onFocus={() => {
-              if (!searchQuery && !minQty && !maxPrice) {
-                setPopupOpen(true);
-              }
-            }}
             placeholder={t("searchPlaceholder")}
             data-testid="buy-search-input"
             className="min-h-12 w-full rounded-xl border border-gray-200 bg-gray-50 pl-10 pr-3 text-sm focus:border-kisan-500 focus:bg-white focus:outline-none"
@@ -167,6 +165,31 @@ export default function BuyMarketplacePage() {
           </button>
         </div>
       </form>
+
+      {/* Buy vs Sell Market Tabs + Category Pills */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: "all", label: t("allCategories") },
+            { id: "sell", label: t("listingTypeSell") },
+            { id: "buy", label: t("listingTypeBuy") },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setListingTypeFilter(tab.id)}
+            data-testid={`market-type-${tab.id}`}
+            className={`min-h-10 rounded-xl px-3.5 text-xs font-extrabold transition ${
+              listingTypeFilter === tab.id
+                ? "bg-amber-600 text-white shadow-sm"
+                : "border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
       {/* Category Pills */}
       <div className="flex gap-2 overflow-x-auto pb-1">
@@ -225,7 +248,7 @@ export default function BuyMarketplacePage() {
                     className="h-full w-full object-cover"
                   />
                   <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold text-kisan-900 shadow">
-                    {item.quality_grade}
+                    {item.listing_type === "buy" ? t("navBuy") : t("navSell")} • {item.quality_grade}
                   </span>
                   {item.distance_km !== null && (
                     <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-xs font-semibold text-white">

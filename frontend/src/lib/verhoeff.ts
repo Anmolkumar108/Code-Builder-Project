@@ -25,6 +25,7 @@ const P_TABLE = [
 export function isValidAadhaarVerhoeff(raw: string): boolean {
   const digits = raw.replace(/\D/g, "");
   if (digits.length !== 12) return false;
+  if (new Set(digits.split("")).size === 1) return false;
   let c = 0;
   const reversed = digits.split("").reverse().map(Number);
   for (let i = 0; i < reversed.length; i += 1) {
