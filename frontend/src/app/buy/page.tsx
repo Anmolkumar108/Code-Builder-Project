@@ -1,0 +1,440 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Search,
+  SlidersHorizontal,
+  ShieldCheck,
+  AlertTriangle,
+  Star,
+  MapPin,
+  X,
+  Loader2,
+} from "lucide-react";
+import { useT } from "@/i18n/LanguageContext";
+import { fetchListings, getStoredUser, resolveMediaUrl } from "@/lib/api";
+import { formatPriceByUnit, fromKg } from "@/lib/units";
+import type { ListingOut, UnitType } from "@/lib/types";
+import { VoiceMicButton } from "@/components/VoiceMicButton";
+import { ReadAloudButton } from "@/components/ReadAloudButton";
+import { PriceProofBar } from "@/components/PriceProofBar";
+
+export default function BuyMarketplacePage() {
+  const { t } = useT();
+  const [listings, setListings] = useState<ListingOut[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [unit, setUnit] = useState<UnitType>("kg");
+  const [category, setCategory] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [minQty, setMinQty] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [popupOpen, setPopupOpen] = useState(false);
+
+  const loadListings = useCallback(
+    async (overrides?: {
+      q?: string;
+      category?: string;
+      minQty?: string;
+      maxPrice?: string;
+      unit?: UnitType;
+    }) => {
+      setLoading(true);
+      const user = getStoredUser();
+      const activeQ = overrides?.q ?? searchQuery;
+      const activeCat = overrides?.category ?? category;
+      const activeMinQty = overrides?.minQty ?? minQty;
+      const activeMaxPrice = overrides?.maxPrice ?? maxPrice;
+      const activeUnit = overrides?.unit ?? unit;
+
+      try {
+        const items = await fetchListings({
+          q: activeQ.trim() || undefined,
+          listing_type: "sell",
+          category: activeCat !== "all" ? activeCat : undefined,
+          min_qty: activeMinQty ? Number(activeMinQty) : undefined,
+          max_price: activeMaxPrice ? Number(activeMaxPrice) : undefined,
+          unit: activeUnit,
+          lat: user?.latitude ?? undefined,
+          lng: user?.longitude ?? undefined,
+        });
+        setListings(items);
+      } catch {
+        setListings([]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [searchQuery, category, minQty, maxPrice, unit]
+  );
+
+  useEffect(() => {
+    void loadListings();
+  }, [category, unit, loadListings]);
+
+  const categories = [
+    { id: "all", label: t("allCategories") },
+    { id: "vegetables", label: t("catVegetables") },
+    { id: "grains", label: t("catGrains") },
+    { id: "fruits", label: t("catFruits") },
+    { id: "spices", label: t("catSpices") },
+    { id: "pulses", label: t("catPulses") },
+  ];
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void loadListings();
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-extrabold text-kisan-900">{t("buyTitle")}</h1>
+
+        {/* Global Kg / Quintal Toggle */}
+        <div
+          className="inline-flex rounded-xl border border-kisan-300 bg-white p-1 shadow-sm"
+          role="group"
+          aria-label={t("unitLabel")}
+        >
+          <button
+            type="button"
+            onClick={() => setUnit("kg")}
+            data-testid="unit-toggle-kg"
+            className={`min-h-10 rounded-lg px-3.5 text-xs font-bold transition ${
+              unit === "kg" ? "bg-kisan-600 text-white" : "text-gray-700"
+            }`}
+          >
+            {t("unitKg")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setUnit("quintal")}
+            data-testid="unit-toggle-quintal"
+            className={`min-h-10 rounded-lg px-3.5 text-xs font-bold transition ${
+              unit === "quintal" ? "bg-kisan-600 text-white" : "text-gray-700"
+            }`}
+          >
+            {t("unitQuintal")}
+          </button>
+        </div>
+      </div>
+
+      {/* Search Bar + Mic + Requirement Filter Trigger */}
+      <form
+        onSubmit={handleSearchSubmit}
+        className="flex flex-col gap-2.5 rounded-2xl border border-kisan-200 bg-white p-3 shadow-sm sm:flex-row sm:items-center"
+      >
+        <div className="relative flex flex-1 items-center">
+          <Search className="pointer-events-none absolute left-3.5 h-5 w-5 text-gray-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onFocus={() => {
+              if (!searchQuery && !minQty && !maxPrice) {
+                setPopupOpen(true);
+              }
+            }}
+            placeholder={t("searchPlaceholder")}
+            data-testid="buy-search-input"
+            className="min-h-12 w-full rounded-xl border border-gray-200 bg-gray-50 pl-10 pr-3 text-sm focus:border-kisan-500 focus:bg-white focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <VoiceMicButton
+            onTranscript={(spoken) => {
+              setSearchQuery(spoken);
+              void loadListings({ q: spoken });
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setPopupOpen(true)}
+            data-testid="open-requirement-popup"
+            className="inline-flex min-h-12 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 text-sm font-bold text-amber-900 hover:bg-amber-100"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            <span>{t("setRequirement")}</span>
+          </button>
+          <button
+            type="submit"
+            data-testid="buy-search-submit"
+            className="min-h-12 rounded-xl bg-kisan-600 px-5 text-sm font-bold text-white hover:bg-kisan-700"
+          >
+            <Search className="h-4 w-4" />
+          </button>
+        </div>
+      </form>
+
+      {/* Category Pills */}
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {categories.map((cat) => (
+          <button
+            key={cat.id}
+            type="button"
+            onClick={() => setCategory(cat.id)}
+            className={`min-h-11 shrink-0 rounded-full px-4 text-xs font-bold transition ${
+              category === cat.id
+                ? "bg-kisan-700 text-white shadow"
+                : "border border-kisan-200 bg-white text-gray-700 hover:bg-kisan-50"
+            }`}
+          >
+            {cat.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Listings Grid */}
+      {loading ? (
+        <div className="flex min-h-48 items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-kisan-600" />
+        </div>
+      ) : listings.length === 0 ? (
+        <div className="rounded-3xl border border-gray-200 bg-white p-10 text-center text-sm text-gray-600">
+          {t("noListingsFound")}
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {listings.map((item) => {
+            const dispQty = fromKg(item.quantity_kg, unit);
+            const dispPrice = formatPriceByUnit(item.price_per_kg, unit);
+            const unitText = unit === "quintal" ? t("unitQuintal") : t("unitKg");
+            const unitSuffix = unit === "quintal" ? t("perQuintal") : t("perKg");
+            const photo = item.photos?.[0]
+              ? resolveMediaUrl(item.photos[0])
+              : resolveMediaUrl("/media/tomato.svg");
+
+            const cardSpeech = `${item.crop_name}. ${t("availableQty")} ${dispQty} ${unitText}. ${
+              item.price_per_kg
+            } ${t("perKg")}. ${item.seller.name}, ${item.seller.district}. ${
+              item.seller.is_aadhaar_verified ? t("aadhaarVerified") : t("notVerified")
+            }. ${t("farmerEarnsMore")} ${item.farmer_gain_pct}%.`;
+
+            return (
+              <article
+                key={item.id}
+                data-testid={`listing-card-${item.id}`}
+                className="flex flex-col overflow-hidden rounded-3xl border border-kisan-200 bg-white shadow-sm transition hover:shadow-md"
+              >
+                <div className="relative h-44 w-full bg-kisan-50">
+                  <img
+                    src={photo}
+                    alt={item.crop_name}
+                    className="h-full w-full object-cover"
+                  />
+                  <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold text-kisan-900 shadow">
+                    {item.quality_grade}
+                  </span>
+                  {item.distance_km !== null && (
+                    <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-xs font-semibold text-white">
+                      <MapPin className="h-3 w-3" />
+                      {item.distance_km} {t("distanceAway")}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-1 flex-col gap-3 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-extrabold text-gray-900">
+                        {item.crop_name}
+                      </h2>
+                      <p className="text-xs font-medium text-gray-500">
+                        {t("availableQty")}:{" "}
+                        <strong className="text-gray-800">
+                          {dispQty} {unitText}
+                        </strong>{" "}
+                        • {t("minOrder")}: {fromKg(item.min_order_kg, unit)} {unitText}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-xl font-black text-kisan-700">
+                        ₹{dispPrice}
+                        <span className="text-xs font-semibold">{unitSuffix}</span>
+                      </p>
+                      <p className="text-[11px] text-gray-500">
+                        ₹{item.price_per_kg}
+                        {t("perKg")} • ₹{item.price_per_quintal}
+                        {t("perQuintal")}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Seller Trust Snippet */}
+                  <div className="flex items-center justify-between rounded-xl bg-gray-50 px-3 py-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-gray-900">{item.seller.name}</p>
+                      <p className="truncate text-[11px] text-gray-500">
+                        {item.seller.district}, {item.seller.state}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="inline-flex items-center gap-0.5 font-bold text-amber-700">
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                        {item.seller.avg_rating.toFixed(1)}
+                      </span>
+                      {item.seller.is_aadhaar_verified ? (
+                        <ShieldCheck className="h-4 w-4 text-kisan-600" />
+                      ) : (
+                        <AlertTriangle className="h-4 w-4 text-amber-500" />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Transparent Price Proof Bar */}
+                  <PriceProofBar
+                    middlemanPerKg={item.middleman_est_price_per_kg}
+                    mandiPerKg={item.mandi_ref_price_per_kg}
+                    directPerKg={item.price_per_kg}
+                    farmerGainPct={item.farmer_gain_pct}
+                    buyerSavingsPct={item.buyer_savings_pct}
+                    unit={unit}
+                    compact
+                  />
+
+                  <div className="mt-auto flex items-center gap-2 pt-1">
+                    <ReadAloudButton text={cardSpeech} compact />
+                    <Link
+                      href={`/listings/${item.id}`}
+                      data-testid={`view-listing-${item.id}`}
+                      className="flex min-h-10 flex-1 items-center justify-center rounded-xl bg-kisan-600 px-3 text-xs font-bold text-white hover:bg-kisan-700"
+                    >
+                      {t("viewDetails")} →
+                    </Link>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Requirement Filter Popup */}
+      {popupOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          data-testid="requirement-popup"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b pb-3">
+              <h2 className="text-lg font-extrabold text-gray-900">
+                {t("requirementTitle")}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPopupOpen(false)}
+                className="rounded-full p-1.5 text-gray-500 hover:bg-gray-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-gray-700">
+                  1. {t("whatToBuy")}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={t("searchPlaceholder")}
+                    className="min-h-12 flex-1 rounded-xl border border-gray-300 px-3 text-sm"
+                  />
+                  <VoiceMicButton size="sm" onTranscript={(txt) => setSearchQuery(txt)} />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-gray-700">
+                    2. {t("howMuchQty")}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={minQty}
+                    onChange={(e) => setMinQty(e.target.value)}
+                    placeholder="e.g. 50"
+                    data-testid="popup-min-qty"
+                    className="min-h-12 w-full rounded-xl border border-gray-300 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-gray-700">
+                    3. {t("unitLabel")}
+                  </label>
+                  <select
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value as UnitType)}
+                    data-testid="popup-unit"
+                    className="min-h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm font-semibold"
+                  >
+                    <option value="kg">{t("unitKg")}</option>
+                    <option value="quintal">{t("unitQuintal")}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-gray-700">
+                  4. {t("maxPriceLabel")} (₹ {unit === "quintal" ? t("perQuintal") : t("perKg")})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={maxPrice}
+                  onChange={(e) => setMaxPrice(e.target.value)}
+                  placeholder="e.g. 30"
+                  data-testid="popup-max-price"
+                  className="min-h-12 w-full rounded-xl border border-gray-300 px-3 text-sm"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setMinQty("");
+                    setMaxPrice("");
+                    setCategory("all");
+                    setPopupOpen(false);
+                    void loadListings({
+                      q: "",
+                      minQty: "",
+                      maxPrice: "",
+                      category: "all",
+                    });
+                  }}
+                  className="min-h-12 flex-1 rounded-xl border border-gray-300 font-bold text-gray-700"
+                >
+                  {t("resetFilters")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPopupOpen(false);
+                    void loadListings();
+                  }}
+                  data-testid="popup-apply-btn"
+                  className="min-h-12 flex-1 rounded-xl bg-kisan-600 font-bold text-white hover:bg-kisan-700"
+                >
+                  {t("applyFilters")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
