@@ -1,0 +1,164 @@
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.deps import build_listing_out, build_user_me, build_user_public, get_current_user
+from app.models.listing import Listing
+from app.models.trade import Deal, Rating
+from app.models.user import User, UserKycPrivate
+from app.schemas.listing import UserPublicProfileResponse
+from app.schemas.user import (
+    ALLOWED_LANGUAGES,
+    KycVerifyResponse,
+    LanguageUpdateRequest,
+    LanguageUpdateResponse,
+    PastDealSummary,
+    PublicReviewOut,
+    UserMe,
+)
+from app.services.pricing_units import compute_trust_score
+from app.services.security import hash_aadhaar, is_valid_aadhaar_verhoeff, mask_aadhaar
+from app.services.storage import save_private_kyc
+
+
+router = APIRouter(prefix="/api/users", tags=["users"])
+
+
+@router.get("/me", response_model=UserMe)
+def get_my_profile(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return private owner profile (including masked phone/Aadhaar) for Own ID card."""
+    return build_user_me(current_user, db)
+
+
+@router.post("/me/kyc", response_model=KycVerifyResponse)
+async def submit_my_kyc(
+    aadhaar_number: str = Form(...),
+    aadhaar_photo: Optional[UploadFile] = File(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Verify 12-digit Aadhaar via Verhoeff checksum and store KYC privately."""
+    if not is_valid_aadhaar_verhoeff(aadhaar_number):
+        raise HTTPException(status_code=400, detail="Invalid 12-digit Aadhaar number (Verhoeff check failed)")
+
+    aadhaar_digest = hash_aadhaar(aadhaar_number)
+    existing_other = (
+        db.query(UserKycPrivate)
+        .filter(
+            UserKycPrivate.aadhaar_hash == aadhaar_digest,
+            UserKycPrivate.user_id != current_user.id,
+        )
+        .first()
+    )
+    if existing_other:
+        raise HTTPException(status_code=400, detail="Aadhaar number is already verified on another account")
+
+    masked = mask_aadhaar(aadhaar_number)
+    kyc = db.query(UserKycPrivate).filter(UserKycPrivate.user_id == current_user.id).first()
+    if not kyc:
+        kyc = UserKycPrivate(user_id=current_user.id)
+        db.add(kyc)
+
+    if aadhaar_photo is not None and aadhaar_photo.filename:
+        kyc.aadhaar_photo_path = await save_private_kyc(aadhaar_photo, current_user.id)
+
+    kyc.masked_aadhaar = masked
+    kyc.aadhaar_hash = aadhaar_digest
+    kyc.verified_at = datetime.now(timezone.utc)
+
+    current_user.is_aadhaar_verified = True
+    current_user.trust_score = compute_trust_score(
+        is_aadhaar_verified=True,
+        total_deals=current_user.total_deals,
+        avg_rating=current_user.avg_rating,
+        rating_count=current_user.rating_count,
+        has_location_profile=True,
+    )
+    db.commit()
+    db.refresh(current_user)
+
+    return KycVerifyResponse(
+        is_aadhaar_verified=True,
+        masked_aadhaar=masked,
+        trust_score=current_user.trust_score,
+    )
+
+
+@router.patch("/me/language", response_model=LanguageUpdateResponse)
+def update_my_language(
+    payload: LanguageUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Update the authenticated user's preferred Indian UI/voice language."""
+    lang = payload.preferred_language.strip().lower()
+    if lang not in ALLOWED_LANGUAGES:
+        raise HTTPException(status_code=400, detail=f"Unsupported language code: {lang}")
+
+    current_user.preferred_language = lang
+    db.commit()
+    return LanguageUpdateResponse(preferred_language=lang)
+
+
+@router.get("/{user_id}/public", response_model=UserPublicProfileResponse)
+def get_public_user_profile(user_id: str, db: Session = Depends(get_db)):
+    """Return strictly public Trust Profile, active listings, past deals, and reviews."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    listings = (
+        db.query(Listing)
+        .filter(Listing.seller_id == user_id, Listing.status == "active")
+        .order_by(Listing.created_at.desc())
+        .limit(10)
+        .all()
+    )
+
+    completed_deals = (
+        db.query(Deal)
+        .filter(Deal.seller_id == user_id, Deal.deal_status == "completed")
+        .order_by(Deal.created_at.desc())
+        .limit(10)
+        .all()
+    )
+
+    past_deals_summary = [
+        PastDealSummary(
+            crop_name=deal.listing.crop_name if deal.listing else "Crop",
+            qty_kg=deal.agreed_qty_kg,
+            price_per_kg=deal.agreed_price_per_kg,
+            completed_at=deal.created_at,
+        )
+        for deal in completed_deals
+    ]
+
+    ratings = (
+        db.query(Rating)
+        .filter(Rating.seller_id == user_id)
+        .order_by(Rating.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    reviews = [
+        PublicReviewOut(
+            buyer_name=rating.buyer.name if rating.buyer else "Verified Buyer",
+            stars=rating.stars,
+            review_text=rating.review_text,
+            created_at=rating.created_at,
+        )
+        for rating in ratings
+    ]
+
+    return UserPublicProfileResponse(
+        user=build_user_public(user),
+        recent_listings=[build_listing_out(item) for item in listings],
+        past_deals_summary=past_deals_summary,
+        reviews=reviews,
+    )

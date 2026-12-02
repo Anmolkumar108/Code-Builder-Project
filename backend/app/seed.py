@@ -1,0 +1,387 @@
+from datetime import datetime, timedelta, timezone
+import json
+
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db import Base, SessionLocal, engine
+from app.models.listing import Listing
+from app.models.trade import Chat, Deal, Logistics, Message, Rating
+from app.models.user import User, UserKycPrivate
+from app.services.security import hash_aadhaar, hash_password, hash_phone_login
+
+
+def _ensure_demo_svg(filename: str, label: str, bg: str) -> str:
+    """Create a lightweight local SVG asset in public_media so /media/* URLs resolve 200 OK."""
+    settings.public_media_path.mkdir(parents=True, exist_ok=True)
+    target = settings.public_media_path / filename
+    if not target.exists():
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">'
+            f'<rect width="400" height="300" rx="16" fill="{bg}"/>'
+            f'<text x="200" y="155" font-family="sans-serif" font-size="24" font-weight="bold" '
+            f'fill="#ffffff" text-anchor="middle">{label}</text></svg>'
+        )
+        target.write_text(svg, encoding="utf-8")
+    return f"/media/{filename}"
+
+
+def seed_database(db: Session) -> None:
+    """Idempotently populate realistic Indian farmers, buyers, listings, deals, and ratings."""
+    demo_pw_hash = hash_password("demo1234")
+    now = datetime.now(timezone.utc)
+
+    ramesh_avatar = _ensure_demo_svg("ramesh.svg", "Ramesh Kumar", "#2e7d32")
+    priya_avatar = _ensure_demo_svg("priya.svg", "Priya Fresh Mart", "#1565c0")
+    suresh_avatar = _ensure_demo_svg("suresh.svg", "Suresh Yadav", "#ef6c00")
+    anita_avatar = _ensure_demo_svg("anita.svg", "Anita Devi", "#6a1b9a")
+
+    brinjal_img = _ensure_demo_svg("brinjal.svg", "Fresh Brinjal", "#4a148c")
+    tomato_img = _ensure_demo_svg("tomato.svg", "Farm Tomato", "#c62828")
+    potato_img = _ensure_demo_svg("potato.svg", "Desi Potato", "#8d6e63")
+    wheat_img = _ensure_demo_svg("wheat.svg", "Sharbati Wheat", "#f9a825")
+    turmeric_img = _ensure_demo_svg("turmeric.svg", "Organic Turmeric", "#f57f17")
+    mango_img = _ensure_demo_svg("mango.svg", "Digha Mango", "#ff8f00")
+
+    users_seed = [
+        {
+            "id": "usr_ramesh",
+            "name": "Ramesh Kumar",
+            "email": "ramesh@kisansetu.demo",
+            "phone": "9800000001",
+            "role": "farmer",
+            "preferred_language": "hi",
+            "photo_url": ramesh_avatar,
+            "address_line": "Bihta Village",
+            "district": "Patna",
+            "state": "Bihar",
+            "pincode": "801103",
+            "latitude": 25.5667,
+            "longitude": 84.8667,
+            "is_aadhaar_verified": True,
+            "trust_score": 88,
+            "avg_rating": 4.8,
+            "rating_count": 14,
+            "total_sold_kg": 2450.0,
+            "total_bought_kg": 0.0,
+            "total_deals": 14,
+            "masked_aadhaar": "XXXX-XXXX-9012",
+            "aadhaar_seed": "999988889012",
+        },
+        {
+            "id": "usr_priya",
+            "name": "Priya Fresh Mart",
+            "email": "priya@kisansetu.demo",
+            "phone": "9800000002",
+            "role": "buyer",
+            "preferred_language": "en",
+            "photo_url": priya_avatar,
+            "address_line": "Kankarbagh Main Road",
+            "district": "Patna",
+            "state": "Bihar",
+            "pincode": "800020",
+            "latitude": 25.6000,
+            "longitude": 85.1500,
+            "is_aadhaar_verified": True,
+            "trust_score": 78,
+            "avg_rating": 4.9,
+            "rating_count": 5,
+            "total_sold_kg": 0.0,
+            "total_bought_kg": 1200.0,
+            "total_deals": 5,
+            "masked_aadhaar": "XXXX-XXXX-4521",
+            "aadhaar_seed": "999988884521",
+        },
+        {
+            "id": "usr_suresh",
+            "name": "Suresh Yadav",
+            "email": "suresh@kisansetu.demo",
+            "phone": "9800000003",
+            "role": "farmer",
+            "preferred_language": "hi",
+            "photo_url": suresh_avatar,
+            "address_line": "Danapur Road",
+            "district": "Patna",
+            "state": "Bihar",
+            "pincode": "801503",
+            "latitude": 25.6300,
+            "longitude": 85.0400,
+            "is_aadhaar_verified": False,
+            "trust_score": 15,
+            "avg_rating": 0.0,
+            "rating_count": 0,
+            "total_sold_kg": 0.0,
+            "total_bought_kg": 0.0,
+            "total_deals": 0,
+            "masked_aadhaar": None,
+            "aadhaar_seed": None,
+        },
+        {
+            "id": "usr_anita",
+            "name": "Anita Devi",
+            "email": "anita@kisansetu.demo",
+            "phone": "9800000004",
+            "role": "farmer",
+            "preferred_language": "hi",
+            "photo_url": anita_avatar,
+            "address_line": "Hajipur Farm Cluster",
+            "district": "Vaishali",
+            "state": "Bihar",
+            "pincode": "844101",
+            "latitude": 25.6924,
+            "longitude": 85.2083,
+            "is_aadhaar_verified": True,
+            "trust_score": 74,
+            "avg_rating": 4.7,
+            "rating_count": 6,
+            "total_sold_kg": 980.0,
+            "total_bought_kg": 0.0,
+            "total_deals": 6,
+            "masked_aadhaar": "XXXX-XXXX-3108",
+            "aadhaar_seed": "999988883108",
+        },
+    ]
+
+    for u in users_seed:
+        existing_user = db.query(User).filter(User.id == u["id"]).first()
+        if not existing_user:
+            user = User(
+                id=u["id"],
+                name=u["name"],
+                email=u["email"],
+                phone_login_hash=hash_phone_login(u["phone"]),
+                password_hash=demo_pw_hash,
+                role=u["role"],
+                preferred_language=u["preferred_language"],
+                photo_url=u["photo_url"],
+                address_line=u["address_line"],
+                district=u["district"],
+                state=u["state"],
+                pincode=u["pincode"],
+                latitude=u["latitude"],
+                longitude=u["longitude"],
+                is_aadhaar_verified=u["is_aadhaar_verified"],
+                trust_score=u["trust_score"],
+                avg_rating=u["avg_rating"],
+                rating_count=u["rating_count"],
+                total_sold_kg=u["total_sold_kg"],
+                total_bought_kg=u["total_bought_kg"],
+                total_deals=u["total_deals"],
+            )
+            db.add(user)
+            db.flush()
+
+            kyc = UserKycPrivate(
+                user_id=u["id"],
+                phone_private=u["phone"],
+                masked_aadhaar=u["masked_aadhaar"],
+                aadhaar_hash=hash_aadhaar(u["aadhaar_seed"]) if u["aadhaar_seed"] else None,
+                aadhaar_photo_path=f"private_kyc/{u['id']}_aadhaar.jpg" if u["is_aadhaar_verified"] else None,
+                verified_at=now - timedelta(days=30) if u["is_aadhaar_verified"] else None,
+            )
+            db.add(kyc)
+
+    listings_seed = [
+        {
+            "id": "lst_brinjal_01",
+            "seller_id": "usr_ramesh",
+            "listing_type": "sell",
+            "crop_name": "Brinjal (Baingan)",
+            "category": "vegetables",
+            "quality_grade": "A",
+            "quantity_kg": 500.0,
+            "display_unit": "quintal",
+            "price_per_kg": 25.0,
+            "min_order_kg": 25.0,
+            "mandi_ref_price_per_kg": 21.0,
+            "harvest_date": "2026-12-01",
+            "photos": [brinjal_img],
+            "description": "Fresh morning harvest purple brinjal directly from Bihta farm.",
+        },
+        {
+            "id": "lst_tomato_01",
+            "seller_id": "usr_ramesh",
+            "listing_type": "sell",
+            "crop_name": "Tomato (Tamatar)",
+            "category": "vegetables",
+            "quality_grade": "A",
+            "quantity_kg": 200.0,
+            "display_unit": "kg",
+            "price_per_kg": 24.0,
+            "min_order_kg": 20.0,
+            "mandi_ref_price_per_kg": 20.0,
+            "harvest_date": "2026-12-02",
+            "photos": [tomato_img],
+            "description": "Firm red desi tomatoes packed in crates.",
+        },
+        {
+            "id": "lst_potato_01",
+            "seller_id": "usr_suresh",
+            "listing_type": "sell",
+            "crop_name": "Potato (Aloo)",
+            "category": "vegetables",
+            "quality_grade": "B",
+            "quantity_kg": 300.0,
+            "display_unit": "quintal",
+            "price_per_kg": 20.0,
+            "min_order_kg": 25.0,
+            "mandi_ref_price_per_kg": 18.0,
+            "harvest_date": "2026-11-28",
+            "photos": [potato_img],
+            "description": "Cleaned table potatoes from Danapur.",
+        },
+        {
+            "id": "lst_wheat_01",
+            "seller_id": "usr_anita",
+            "listing_type": "sell",
+            "crop_name": "Wheat (Gehun)",
+            "category": "grains",
+            "quality_grade": "A",
+            "quantity_kg": 1200.0,
+            "display_unit": "quintal",
+            "price_per_kg": 27.0,
+            "min_order_kg": 100.0,
+            "mandi_ref_price_per_kg": 24.0,
+            "harvest_date": "2026-11-20",
+            "photos": [wheat_img],
+            "description": "Dry cleaned Sharbati wheat, moisture < 12%.",
+        },
+        {
+            "id": "lst_turmeric_01",
+            "seller_id": "usr_anita",
+            "listing_type": "sell",
+            "crop_name": "Turmeric (Haldi)",
+            "category": "spices",
+            "quality_grade": "Organic",
+            "quantity_kg": 150.0,
+            "display_unit": "kg",
+            "price_per_kg": 122.0,
+            "min_order_kg": 10.0,
+            "mandi_ref_price_per_kg": 110.0,
+            "harvest_date": "2026-11-25",
+            "photos": [turmeric_img],
+            "description": "High-curcumin organic turmeric fingers.",
+        },
+        {
+            "id": "lst_mango_demand_01",
+            "seller_id": "usr_priya",
+            "listing_type": "buy",
+            "crop_name": "Mango (Aam)",
+            "category": "fruits",
+            "quality_grade": "A",
+            "quantity_kg": 400.0,
+            "display_unit": "quintal",
+            "price_per_kg": 62.0,
+            "min_order_kg": 50.0,
+            "mandi_ref_price_per_kg": 55.0,
+            "harvest_date": "2026-12-05",
+            "photos": [mango_img],
+            "description": "Retail mart demand: looking for Grade-A ripe mangoes.",
+        },
+    ]
+
+    for item in listings_seed:
+        if not db.query(Listing).filter(Listing.id == item["id"]).first():
+            db.add(
+                Listing(
+                    id=item["id"],
+                    seller_id=item["seller_id"],
+                    listing_type=item["listing_type"],
+                    crop_name=item["crop_name"],
+                    category=item["category"],
+                    quality_grade=item["quality_grade"],
+                    quantity_kg=item["quantity_kg"],
+                    display_unit=item["display_unit"],
+                    price_per_kg=item["price_per_kg"],
+                    min_order_kg=item["min_order_kg"],
+                    mandi_ref_price_per_kg=item["mandi_ref_price_per_kg"],
+                    harvest_date=item["harvest_date"],
+                    photos_json=json.dumps(item["photos"]),
+                    description=item["description"],
+                    status="active",
+                )
+            )
+
+    db.flush()
+
+    # Seed historical completed deal + rating for Ramesh's Public Trust Profile
+    if not db.query(Chat).filter(Chat.id == "cht_history_01").first():
+        db.add(
+            Chat(
+                id="cht_history_01",
+                listing_id="lst_brinjal_01",
+                buyer_id="usr_priya",
+                seller_id="usr_ramesh",
+                last_message_at=now - timedelta(days=5),
+            )
+        )
+        db.flush()
+        db.add(
+            Message(
+                id="msg_history_01",
+                chat_id="cht_history_01",
+                sender_id="usr_priya",
+                message_type="text",
+                content="Namaste Ramesh ji, 400 kg fresh brinjal chahiye.",
+                source_lang="hi",
+                created_at=now - timedelta(days=5),
+            )
+        )
+        db.add(
+            Deal(
+                id="dl_history_01",
+                listing_id="lst_brinjal_01",
+                chat_id="cht_history_01",
+                buyer_id="usr_priya",
+                seller_id="usr_ramesh",
+                agreed_qty_kg=400.0,
+                agreed_price_per_kg=25.0,
+                total_amount=10000.0,
+                escrow_status="released",
+                deal_status="completed",
+                is_rated=True,
+                created_at=now - timedelta(days=5),
+            )
+        )
+        db.flush()
+        db.add(
+            Logistics(
+                id="log_history_01",
+                deal_id="dl_history_01",
+                pickup_address="Bihta Village, Patna, Bihar",
+                drop_address="Kankarbagh Main Road, Patna, Bihar",
+                distance_km=28.7,
+                vehicle_type="tata_ace",
+                transport_cost=631.4,
+                cost_payer="buyer",
+                delivery_status="delivered",
+                updated_at=now - timedelta(days=4),
+            )
+        )
+        db.add(
+            Rating(
+                id="rat_history_01",
+                deal_id="dl_history_01",
+                buyer_id="usr_priya",
+                seller_id="usr_ramesh",
+                stars=5,
+                review_text="Fresh quality, clean sorting, and on-time dispatch from Bihta!",
+                created_at=now - timedelta(days=4),
+            )
+        )
+
+    db.commit()
+
+
+def main() -> None:
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed_database(db)
+        print("KisanSetu demo database seeded successfully.")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

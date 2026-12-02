@@ -1,0 +1,30 @@
+from sqlalchemy import Column, DateTime, Float, ForeignKey, String, Text
+from sqlalchemy.orm import relationship
+
+from app.db import Base
+from app.models.common import generate_uuid, utc_now
+
+
+class Listing(Base):
+    """Farmer sell offers and buyer demand requests normalized to kg."""
+
+    __tablename__ = "listings"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    seller_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    listing_type = Column(String(10), nullable=False, default="sell", index=True)
+    crop_name = Column(String(120), nullable=False, index=True)
+    category = Column(String(50), nullable=False, index=True)
+    quality_grade = Column(String(10), nullable=False, default="A")
+    quantity_kg = Column(Float, nullable=False)
+    display_unit = Column(String(10), nullable=False, default="kg")
+    price_per_kg = Column(Float, nullable=False)
+    min_order_kg = Column(Float, nullable=False, default=10.0)
+    mandi_ref_price_per_kg = Column(Float, nullable=False)
+    harvest_date = Column(String(20), nullable=True)
+    photos_json = Column(Text, nullable=False, default="[]")
+    description = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default="active", index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    seller = relationship("User", back_populates="listings")

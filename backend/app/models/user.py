@@ -1,0 +1,51 @@
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy.orm import relationship
+
+from app.db import Base
+from app.models.common import generate_uuid, utc_now
+
+
+class User(Base):
+    """Public & account identity table (never stores raw Aadhaar or private phone)."""
+
+    __tablename__ = "users"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    name = Column(String(120), nullable=False)
+    email = Column(String(180), unique=True, nullable=True, index=True)
+    phone_login_hash = Column(String(255), unique=True, nullable=True, index=True)
+    password_hash = Column(String(255), nullable=False)
+    role = Column(String(20), nullable=False, default="farmer")
+    preferred_language = Column(String(10), nullable=False, default="hi")
+    photo_url = Column(String(500), nullable=True)
+
+    address_line = Column(String(300), nullable=False)
+    district = Column(String(100), nullable=False)
+    state = Column(String(100), nullable=False)
+    pincode = Column(String(12), nullable=True)
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+
+    is_aadhaar_verified = Column(Boolean, nullable=False, default=False)
+    trust_score = Column(Integer, nullable=False, default=15)
+    avg_rating = Column(Float, nullable=False, default=0.0)
+    rating_count = Column(Integer, nullable=False, default=0)
+    total_sold_kg = Column(Float, nullable=False, default=0.0)
+    total_bought_kg = Column(Float, nullable=False, default=0.0)
+    total_deals = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    listings = relationship("Listing", back_populates="seller", cascade="all, delete-orphan")
+
+
+class UserKycPrivate(Base):
+    """Strictly private KYC table (owner & auth only; never joined into public payloads)."""
+
+    __tablename__ = "user_kyc_private"
+
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    phone_private = Column(String(20), nullable=True)
+    masked_aadhaar = Column(String(20), nullable=True)
+    aadhaar_hash = Column(String(64), unique=True, nullable=True, index=True)
+    aadhaar_photo_path = Column(String(500), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)

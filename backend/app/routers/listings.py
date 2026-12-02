@@ -1,0 +1,161 @@
+import json
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.orm import Session, joinedload
+
+from app.db import get_db
+from app.deps import build_listing_out, get_current_user
+from app.models.listing import Listing
+from app.models.user import User
+from app.schemas.listing import ListingCreateRequest, ListingListResponse, ListingOut
+from app.services.ai_advisor import resolve_mandi_reference
+from app.services.pricing_units import price_to_per_kg, to_kg
+from app.services.storage import save_public_media
+
+
+router = APIRouter(prefix="/api/listings", tags=["listings"])
+
+
+@router.get("", response_model=ListingListResponse)
+def list_listings(
+    q: Optional[str] = Query(default=None),
+    listing_type: str = Query(default="all"),
+    category: Optional[str] = Query(default=None),
+    min_qty: Optional[float] = Query(default=None, gt=0),
+    max_price: Optional[float] = Query(default=None, gt=0),
+    unit: str = Query(default="kg"),
+    lat: Optional[float] = Query(default=None),
+    lng: Optional[float] = Query(default=None),
+    status_filter: str = Query(default="active", alias="status"),
+    db: Session = Depends(get_db),
+):
+    """Search and filter unit-normalized marketplace listings."""
+    query = db.query(Listing).options(joinedload(Listing.seller))
+
+    if status_filter and status_filter != "all":
+        query = query.filter(Listing.status == status_filter)
+
+    if listing_type in {"sell", "buy"}:
+        query = query.filter(Listing.listing_type == listing_type)
+
+    if category and category != "all":
+        query = query.filter(Listing.category == category.strip().lower())
+
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        query = query.filter(Listing.crop_name.ilike(pattern))
+
+    normalized_unit = unit if unit in {"kg", "quintal"} else "kg"
+    if min_qty is not None:
+        min_qty_kg = to_kg(min_qty, normalized_unit)
+        query = query.filter(Listing.quantity_kg >= min_qty_kg)
+
+    if max_price is not None:
+        max_price_per_kg = price_to_per_kg(max_price, normalized_unit)
+        query = query.filter(Listing.price_per_kg <= max_price_per_kg)
+
+    listings = query.order_by(Listing.created_at.desc()).all()
+    items = [build_listing_out(item, ref_lat=lat, ref_lng=lng) for item in listings]
+
+    if lat is not None and lng is not None:
+        items.sort(key=lambda x: (x.distance_km is None, x.distance_km or 999999.0))
+
+    return ListingListResponse(items=items)
+
+
+@router.post("", response_model=ListingOut, status_code=status.HTTP_201_CREATED)
+async def create_listing(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Create a sell or buy listing via JSON or multipart/form-data, normalizing to kg."""
+    content_type = request.headers.get("content-type", "").lower()
+    photo_urls: List[str] = []
+
+    if "application/json" in content_type:
+        body = await request.json()
+        try:
+            payload = ListingCreateRequest(**body)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        photo_urls = list(payload.photos)
+    else:
+        form = await request.form()
+        uploaded_files = form.getlist("photos")
+        for item in uploaded_files:
+            if hasattr(item, "filename") and item.filename:
+                photo_urls.append(await save_public_media(item, prefix="crop"))
+            elif isinstance(item, str) and item.strip():
+                photo_urls.append(item.strip())
+
+        raw = {
+            "listing_type": form.get("listing_type") or "sell",
+            "crop_name": form.get("crop_name"),
+            "category": form.get("category"),
+            "quality_grade": form.get("quality_grade") or "A",
+            "quantity": float(form.get("quantity")),
+            "unit": form.get("unit") or "kg",
+            "price": float(form.get("price")),
+            "price_unit": form.get("price_unit") or "kg",
+            "min_order": float(form.get("min_order") or 10.0),
+            "min_order_unit": form.get("min_order_unit") or "kg",
+            "harvest_date": form.get("harvest_date") or None,
+            "description": form.get("description") or None,
+            "photos": photo_urls,
+        }
+        try:
+            payload = ListingCreateRequest(**raw)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    quantity_kg = to_kg(payload.quantity, payload.unit)
+    price_per_kg = price_to_per_kg(payload.price, payload.price_unit)
+    min_order_kg = to_kg(payload.min_order, payload.min_order_unit)
+
+    if min_order_kg > quantity_kg:
+        raise HTTPException(status_code=400, detail="min_order cannot exceed total available quantity")
+
+    _, mandi_ref, _ = resolve_mandi_reference(payload.crop_name)
+
+    listing = Listing(
+        seller_id=current_user.id,
+        listing_type=payload.listing_type,
+        crop_name=payload.crop_name.strip(),
+        category=payload.category,
+        quality_grade=payload.quality_grade,
+        quantity_kg=quantity_kg,
+        display_unit=payload.unit,
+        price_per_kg=price_per_kg,
+        min_order_kg=min_order_kg,
+        mandi_ref_price_per_kg=mandi_ref,
+        harvest_date=payload.harvest_date,
+        photos_json=json.dumps(photo_urls),
+        description=payload.description,
+        status="active",
+    )
+    db.add(listing)
+    db.commit()
+    db.refresh(listing)
+
+    return build_listing_out(listing)
+
+
+@router.get("/{listing_id}", response_model=ListingOut)
+def get_listing_detail(
+    listing_id: str,
+    lat: Optional[float] = Query(default=None),
+    lng: Optional[float] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """Fetch full listing detail including transparent pricing and seller public profile."""
+    listing = (
+        db.query(Listing)
+        .options(joinedload(Listing.seller))
+        .filter(Listing.id == listing_id)
+        .first()
+    )
+    if not listing:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    return build_listing_out(listing, ref_lat=lat, ref_lng=lng)
