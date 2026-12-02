@@ -1,0 +1,36 @@
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.db
+*.sqlite
+*.sqlite3
+backend/uploads/private_kyc/
+
+# Node / Frontend
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Testing / Reports
+.pytest_cache/
+playwright-report/
+test-results/
+htmlcov/
+.coverage
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+*.log
