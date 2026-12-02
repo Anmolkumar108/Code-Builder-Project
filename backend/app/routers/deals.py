@@ -99,6 +99,8 @@ def lock_deal(
     listing = db.query(Listing).filter(Listing.id == payload.listing_id).first()
     if not listing:
         raise HTTPException(status_code=404, detail="Listing not found")
+    if listing.status != "active":
+        raise HTTPException(status_code=400, detail="Listing is not active")
     if chat.listing_id != listing.id:
         raise HTTPException(status_code=400, detail="Listing does not match the specified chat")
 

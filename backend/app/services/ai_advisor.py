@@ -137,6 +137,21 @@ def resolve_mandi_reference(crop_name: str) -> Tuple[str, float, str]:
     return ("vegetables", 25.0, "moderate")
 
 
+def expand_crop_search_terms(query: str) -> list[str]:
+    """Expand Hindi/Hinglish/regional crop queries into canonical search terms."""
+    cleaned = query.strip().lower()
+    terms = [cleaned]
+    canonical = CROP_SYNONYMS.get(cleaned)
+    if not canonical:
+        for key, target in CROP_SYNONYMS.items():
+            if key in cleaned:
+                canonical = target
+                break
+    if canonical and canonical not in terms:
+        terms.append(canonical)
+    return terms
+
+
 def suggest_crop_price(crop: str, district: Optional[str] = None) -> dict:
     """Return AI Fair Price Advisor recommendation for a crop and optional district."""
     category, mandi_ref, demand_trend = resolve_mandi_reference(crop)

@@ -280,6 +280,10 @@ async def respond_to_offer(
     msg = db.query(Message).filter(Message.id == message_id, Message.chat_id == chat_id).first()
     if not msg or msg.message_type != "offer":
         raise HTTPException(status_code=404, detail="Offer message not found")
+    if msg.sender_id == current_user.id:
+        raise HTTPException(status_code=403, detail="Cannot respond to your own offer")
+    if msg.offer_status != "pending":
+        raise HTTPException(status_code=400, detail=f"Offer is already {msg.offer_status}")
     msg.offer_status = payload.action
     db.commit()
     db.refresh(msg)
@@ -327,6 +331,12 @@ async def chat_websocket(websocket: WebSocket, chat_id: str, token: Optional[str
             source_lang = str(raw.get("source_lang") or sender_lang or "hi")
             offer_qty = raw.get("offer_qty_kg")
             offer_price = raw.get("offer_price_per_kg")
+            try:
+                parsed_qty = float(offer_qty) if offer_qty is not None else None
+                parsed_price = float(offer_price) if offer_price is not None else None
+            except (TypeError, ValueError):
+                await websocket.send_json({"error": "Invalid numeric offer values"})
+                continue
 
             db_sess = SessionLocal()
             try:
@@ -340,8 +350,8 @@ async def chat_websocket(websocket: WebSocket, chat_id: str, token: Optional[str
                     message_type=msg_type,
                     content=content,
                     source_lang=source_lang,
-                    offer_qty_kg=float(offer_qty) if offer_qty is not None else None,
-                    offer_price_per_kg=float(offer_price) if offer_price is not None else None,
+                    offer_qty_kg=parsed_qty,
+                    offer_price_per_kg=parsed_price,
                 )
                 out_payload = MessageOut.model_validate(saved).model_dump(mode="json")
             finally:

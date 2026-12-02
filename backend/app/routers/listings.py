@@ -2,6 +2,7 @@ import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
@@ -9,12 +10,34 @@ from app.deps import build_listing_out, get_current_user
 from app.models.listing import Listing
 from app.models.user import User
 from app.schemas.listing import ListingCreateRequest, ListingListResponse, ListingOut
-from app.services.ai_advisor import resolve_mandi_reference
+from app.services.ai_advisor import expand_crop_search_terms, resolve_mandi_reference
 from app.services.pricing_units import price_to_per_kg, to_kg
 from app.services.storage import save_public_media
 
 
 router = APIRouter(prefix="/api/listings", tags=["listings"])
+
+
+def _parse_required_float(value, field_name: str) -> float:
+    if value is None or str(value).strip() == "":
+        raise HTTPException(status_code=422, detail=f"Missing required numeric field: {field_name}")
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid numeric field: {field_name}") from exc
+
+
+def _sanitize_photo_urls(urls: List[str]) -> List[str]:
+    clean: List[str] = []
+    for raw_url in urls:
+        u = str(raw_url).strip()
+        if not u:
+            continue
+        if u.startswith("/media/") or u.startswith("https://") or u.startswith("http://"):
+            clean.append(u)
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported photo URL scheme")
+    return clean
 
 
 @router.get("", response_model=ListingListResponse)
@@ -43,8 +66,8 @@ def list_listings(
         query = query.filter(Listing.category == category.strip().lower())
 
     if q and q.strip():
-        pattern = f"%{q.strip()}%"
-        query = query.filter(Listing.crop_name.ilike(pattern))
+        terms = expand_crop_search_terms(q)
+        query = query.filter(or_(*[Listing.crop_name.ilike(f"%{term}%") for term in terms]))
 
     normalized_unit = unit if unit in {"kg", "quintal"} else "kg"
     if min_qty is not None:
@@ -80,7 +103,7 @@ async def create_listing(
             payload = ListingCreateRequest(**body)
         except Exception as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        photo_urls = list(payload.photos)
+        photo_urls = _sanitize_photo_urls(list(payload.photos))
     else:
         form = await request.form()
         uploaded_files = form.getlist("photos")
@@ -88,18 +111,18 @@ async def create_listing(
             if hasattr(item, "filename") and item.filename:
                 photo_urls.append(await save_public_media(item, prefix="crop"))
             elif isinstance(item, str) and item.strip():
-                photo_urls.append(item.strip())
+                photo_urls.extend(_sanitize_photo_urls([item.strip()]))
 
         raw = {
             "listing_type": form.get("listing_type") or "sell",
             "crop_name": form.get("crop_name"),
             "category": form.get("category"),
             "quality_grade": form.get("quality_grade") or "A",
-            "quantity": float(form.get("quantity")),
+            "quantity": _parse_required_float(form.get("quantity"), "quantity"),
             "unit": form.get("unit") or "kg",
-            "price": float(form.get("price")),
+            "price": _parse_required_float(form.get("price"), "price"),
             "price_unit": form.get("price_unit") or "kg",
-            "min_order": float(form.get("min_order") or 10.0),
+            "min_order": _parse_required_float(form.get("min_order") or 10.0, "min_order"),
             "min_order_unit": form.get("min_order_unit") or "kg",
             "harvest_date": form.get("harvest_date") or None,
             "description": form.get("description") or None,
