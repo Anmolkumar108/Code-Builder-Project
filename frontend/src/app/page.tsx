@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ShoppingBag,
   Sprout,
@@ -29,6 +30,7 @@ import {
   getStoredToken,
   getStoredUser,
   listMyChats,
+  openPoolOfferChat,
   resolveMediaUrl,
   respondToPoolOffer,
   saveAuthSession,
@@ -41,6 +43,7 @@ import { ReadAloudButton } from "@/components/ReadAloudButton";
 
 export default function DashboardPage() {
   const { t } = useT();
+  const router = useRouter();
   const [user, setUser] = useState<UserMe | null>(null);
   const [chats, setChats] = useState<ChatSummaryOut[]>([]);
   const [pendingOffers, setPendingOffers] = useState<FarmerIncomingOffer[]>([]);
@@ -48,7 +51,11 @@ export default function DashboardPage() {
   const [partialQtyInput, setPartialQtyInput] = useState<Record<string, string>>({});
   const [partialNoteInput, setPartialNoteInput] = useState<Record<string, string>>({});
   const [offerBusyId, setOfferBusyId] = useState<string | null>(null);
-  const [offerFeedback, setOfferFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [offerFeedback, setOfferFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+    acceptedOfferId?: string;
+  } | null>(null);
   const [kycOpen, setKycOpen] = useState(false);
   const [aadhaarNum, setAadhaarNum] = useState("");
   const [aadhaarFile, setAadhaarFile] = useState<File | null>(null);
@@ -129,6 +136,7 @@ export default function DashboardPage() {
       window.dispatchEvent(new Event("kisansetu-pool-offers-changed"));
       setOfferFeedback({
         type: "success",
+        acceptedOfferId: action === "reject" ? undefined : offer.id,
         text:
           action === "accept"
             ? `Offer accepted for ${offer.requested_qty_kg} kg ${offer.crop_name} @ ₹${offer.offered_price_per_kg}/kg!`
@@ -252,13 +260,30 @@ export default function DashboardPage() {
 
           {offerFeedback && (
             <div
-              className={`rounded-2xl border px-4 py-2.5 text-xs font-bold ${
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs font-bold ${
                 offerFeedback.type === "success"
                   ? "border-emerald-300 bg-emerald-50 text-emerald-900"
                   : "border-red-300 bg-red-50 text-red-800"
               }`}
             >
-              {offerFeedback.text}
+              <span>{offerFeedback.text}</span>
+              {offerFeedback.acceptedOfferId && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await openPoolOfferChat(offerFeedback.acceptedOfferId!);
+                      router.push(`/chat/${res.chat_id}`);
+                    } catch {
+                      router.push("/chats");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-kisan-800"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  Chat with Buyer
+                </button>
+              )}
             </div>
           )}
 

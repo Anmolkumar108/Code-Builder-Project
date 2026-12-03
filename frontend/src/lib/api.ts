@@ -677,6 +677,12 @@ export async function respondToPoolOffer(
   });
 }
 
+export async function openPoolOfferChat(offerId: string): Promise<{ chat_id: string }> {
+  return apiFetch<{ chat_id: string }>(`/api/pools/offers/${encodeURIComponent(offerId)}/chat`, {
+    method: "POST",
+  });
+}
+
 // ------------------ FARMER LOTS, QUALITY, DISPUTES & PAYMENTS ------------------
 
 export async function fetchFarmerMyLots(): Promise<FarmerLotItem[]> {

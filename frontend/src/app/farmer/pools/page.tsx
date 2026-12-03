@@ -2,11 +2,13 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
   Handshake,
   IndianRupee,
+  MessageSquare,
   Package,
   RefreshCw,
   Truck,
@@ -20,6 +22,7 @@ import {
   fetchFarmerPoolOffers,
   fetchFarmerSettlementDashboard,
   getStoredUser,
+  openPoolOfferChat,
   respondToPoolOffer,
   updateLotDelivery,
 } from "@/lib/api";
@@ -33,6 +36,7 @@ type FarmerTab = "offers" | "lots" | "settlements";
 
 export default function FarmerPoolsPage() {
   const { t } = useT();
+  const router = useRouter();
   const [tab, setTab] = useState<FarmerTab>("offers");
   const [loggedIn, setLoggedIn] = useState(false);
   const [offers, setOffers] = useState<FarmerIncomingOffer[]>([]);
@@ -355,19 +359,40 @@ export default function FarmerPoolsPage() {
                   </div>
                 )}
 
-                {off.status === "accepted" && (
+                {(off.status === "accepted" || off.status === "partial_accepted") && (
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-3 text-xs">
                     <span className="font-bold text-emerald-700">
                       Stock Reserved: {off.accepted_qty_kg} kg committed to buyer pool.
                     </span>
-                    <button
-                      type="button"
-                      disabled={busyId === off.id}
-                      onClick={() => handleOfferAction(off, "withdraw")}
-                      className="rounded-xl border border-red-300 bg-red-50 px-3 py-1.5 font-bold text-red-700 hover:bg-red-100"
-                    >
-                      Withdraw Before Dispatch (Triggers Auto-Replacement)
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId === off.id}
+                        onClick={async () => {
+                          setBusyId(off.id);
+                          try {
+                            const chatRes = await openPoolOfferChat(off.id);
+                            router.push(`/chat/${chatRes.chat_id}`);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : "Failed to open chat.");
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-1.5 font-extrabold text-white hover:bg-kisan-800"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        Chat with Buyer
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === off.id}
+                        onClick={() => handleOfferAction(off, "withdraw")}
+                        className="rounded-xl border border-red-300 bg-red-50 px-3 py-1.5 font-bold text-red-700 hover:bg-red-100"
+                      >
+                        Withdraw Before Dispatch (Triggers Auto-Replacement)
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

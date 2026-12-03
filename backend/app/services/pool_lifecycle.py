@@ -50,6 +50,7 @@ def release_offer_reservation(offer: PoolOffer, db: Session) -> None:
 
 def recalculate_pool_totals(pool: PoolOrder, db: Session) -> None:
     """Recompute secured qty, weighted avg price, transport, and pool status from active consents."""
+    db.flush()
     offers = db.query(PoolOffer).filter(PoolOffer.pool_order_id == pool.id).all()
     accepted_offers = [
         o for o in offers if o.status in {"accepted", "partial_accepted"} and o.accepted_qty_kg > 0
@@ -113,12 +114,14 @@ def trigger_automatic_replacement(
     if shortfall_kg <= 0 or pool.status in {"confirmed", "payment_authorized", "in_fulfilment", "completed", "cancelled", "expired"}:
         return 0
 
+    db.flush()
     existing_offers = db.query(PoolOffer).filter(PoolOffer.pool_order_id == pool.id).all()
-    excluded_listings: Set[str] = {o.listing_id for o in existing_offers}
+    blocking_statuses = {"rejected", "expired", "withdrawn", "pending", "partial_accepted"}
+    excluded_listings: Set[str] = {
+        o.listing_id for o in existing_offers if o.status in blocking_statuses
+    }
     excluded_farmers: Set[str] = {
-        o.farmer_id
-        for o in existing_offers
-        if o.status in {"rejected", "expired", "withdrawn", "pending", "accepted", "partial_accepted"}
+        o.farmer_id for o in existing_offers if o.status in blocking_statuses
     }
     if failed_offer:
         excluded_listings.add(failed_offer.listing_id)

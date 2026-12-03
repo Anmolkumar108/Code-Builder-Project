@@ -2,13 +2,14 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Clock,
   CreditCard,
+  MessageSquare,
   PackageCheck,
   RefreshCw,
   ShieldCheck,
@@ -24,12 +25,14 @@ import {
   fetchPoolOrderDetail,
   fetchPoolPaymentSummary,
   initiatePoolPayment,
+  openPoolOfferChat,
   sandboxConfirmPayment,
 } from "@/lib/api";
 import type { FarmerLotItem, PoolOrderDetail, PoolPaymentSummary } from "@/lib/types";
 
 export default function PoolOrderDetailPage() {
   const params = useParams<{ poolId: string }>();
+  const router = useRouter();
   const poolId = params.poolId;
 
   const [pool, setPool] = useState<PoolOrderDetail | null>(null);
@@ -38,6 +41,19 @@ export default function PoolOrderDetailPage() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [inspectingLot, setInspectingLot] = useState<FarmerLotItem | null>(null);
+
+  const handleOpenOfferChat = async (offerId: string) => {
+    setBusyAction(`chat_${offerId}`);
+    setError(null);
+    try {
+      const res = await openPoolOfferChat(offerId);
+      router.push(`/chat/${res.chat_id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to open chat with seller.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const loadPool = useCallback(async () => {
     try {
@@ -542,14 +558,25 @@ export default function PoolOrderDetailPage() {
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setInspectingLot(lot)}
-                  className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-2 text-xs font-extrabold text-white hover:bg-kisan-800"
-                >
-                  <PackageCheck className="h-4 w-4" />
-                  Inspect & Verify Quality / Dispute
-                </button>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInspectingLot(lot)}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-2 text-xs font-extrabold text-white hover:bg-kisan-800"
+                  >
+                    <PackageCheck className="h-4 w-4" />
+                    Inspect & Verify Quality / Dispute
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyAction === `chat_${lot.pool_offer_id}`}
+                    onClick={() => void handleOpenOfferChat(lot.pool_offer_id)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-kisan-300 bg-kisan-50 px-3 py-2 text-xs font-extrabold text-kisan-800 hover:bg-kisan-100 disabled:opacity-50"
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    Chat
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -585,9 +612,31 @@ export default function PoolOrderDetailPage() {
                     : ""}
                 </p>
               </div>
-              <span className="rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-extrabold uppercase text-gray-800">
-                {off.status}
-              </span>
+              <div className="flex items-center gap-2">
+                {(off.status === "accepted" || off.status === "partial_accepted") && (
+                  <button
+                    type="button"
+                    disabled={busyAction === `chat_${off.id}`}
+                    onClick={() => void handleOpenOfferChat(off.id)}
+                    data-testid={`offer-chat-btn-${off.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-xs hover:bg-kisan-800 disabled:opacity-50"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    {busyAction === `chat_${off.id}` ? "Opening..." : "Chat with Seller"}
+                  </button>
+                )}
+                <span
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold uppercase ${
+                    off.status === "accepted" || off.status === "partial_accepted"
+                      ? "bg-emerald-100 text-emerald-900"
+                      : off.status === "rejected"
+                      ? "bg-red-100 text-red-800"
+                      : "bg-gray-100 text-gray-800"
+                  }`}
+                >
+                  {off.status}
+                </span>
+              </div>
             </div>
           ))}
         </div>

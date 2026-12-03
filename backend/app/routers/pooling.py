@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.db import get_db
 from app.deps import get_current_user
 from app.models.listing import Listing
+from app.models.trade import Chat
 from app.models.pooling import (
     AuditLog,
     FarmerLot,
@@ -436,8 +437,8 @@ def dispatch_strategy_offers(
         raise HTTPException(status_code=400, detail="Full required quantity is already secured")
 
     existing_offers = db.query(PoolOffer).filter(PoolOffer.pool_order_id == pool.id).all()
-    excluded_listings = {o.listing_id for o in existing_offers if o.status in {"pending", "accepted", "partial_accepted"}}
-    excluded_farmers = {o.farmer_id for o in existing_offers if o.status in {"pending", "accepted", "partial_accepted", "rejected"}}
+    excluded_listings = {o.listing_id for o in existing_offers if o.status in {"pending", "partial_accepted", "rejected", "expired", "withdrawn"}}
+    excluded_farmers = {o.farmer_id for o in existing_offers if o.status in {"pending", "partial_accepted", "rejected", "expired", "withdrawn"}}
 
     combos = compute_pool_combinations(
         db=db,
@@ -591,6 +592,18 @@ def respond_to_pool_offer(
             f"Farmer confirmed {offer.accepted_qty_kg:g} kg @ ₹{offer.offered_price_per_kg:g}/kg.",
             audience="buyer",
         )
+        db.flush()
+        recalculate_pool_totals(pool, db)
+        pending_qty = sum(
+            o.requested_qty_kg
+            for o in db.query(PoolOffer).filter(
+                PoolOffer.pool_order_id == pool.id,
+                PoolOffer.status == "pending",
+            ).all()
+        )
+        uncovered_gap = round(pool.required_qty_kg - pool.secured_qty_kg - pending_qty, 3)
+        if uncovered_gap > 0:
+            trigger_automatic_replacement(pool, db, shortfall_kg=uncovered_gap, failed_offer=None)
     elif payload.action == "partial":
         qty = payload.accepted_qty_kg
         if qty is None or qty <= 0 or qty >= offer.requested_qty_kg:
@@ -657,6 +670,50 @@ def respond_to_pool_offer(
     db.commit()
     db.refresh(offer)
     return _serialize_offer(offer)
+
+
+@router.post("/offers/{offer_id}/chat")
+def open_pool_offer_chat(
+    offer_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Open or create a direct buyer-seller chat room for an accepted pool offer."""
+    offer = (
+        db.query(PoolOffer)
+        .options(joinedload(PoolOffer.pool_order))
+        .filter(PoolOffer.id == offer_id)
+        .first()
+    )
+    if not offer or not offer.pool_order:
+        raise HTTPException(status_code=404, detail="Pool offer not found")
+    pool = offer.pool_order
+    if current_user.id not in {pool.buyer_id, offer.farmer_id}:
+        raise HTTPException(status_code=403, detail="Not authorized to chat on this pool offer")
+    if offer.status not in {"accepted", "partial_accepted"}:
+        raise HTTPException(status_code=400, detail="Chat unlocks once the seller accepts the pool offer")
+
+    existing = (
+        db.query(Chat)
+        .filter(
+            Chat.listing_id == offer.listing_id,
+            Chat.buyer_id == pool.buyer_id,
+            Chat.seller_id == offer.farmer_id,
+        )
+        .first()
+    )
+    if existing:
+        return {"chat_id": existing.id}
+
+    chat = Chat(
+        listing_id=offer.listing_id,
+        buyer_id=pool.buyer_id,
+        seller_id=offer.farmer_id,
+    )
+    db.add(chat)
+    db.commit()
+    db.refresh(chat)
+    return {"chat_id": chat.id}
 
 
 @router.post("/{pool_id}/approve-change", response_model=PoolOrderDetailOut)
