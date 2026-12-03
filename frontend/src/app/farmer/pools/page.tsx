@@ -382,7 +382,7 @@ export default function FarmerPoolsPage() {
                         className="inline-flex items-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-1.5 font-extrabold text-white hover:bg-kisan-800"
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
-                        Chat with Buyer
+                        {t("chatWithBuyerBtn")}
                       </button>
                       <button
                         type="button"

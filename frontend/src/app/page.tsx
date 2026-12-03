@@ -139,10 +139,17 @@ export default function DashboardPage() {
         acceptedOfferId: action === "reject" ? undefined : offer.id,
         text:
           action === "accept"
-            ? `Offer accepted for ${offer.requested_qty_kg} kg ${offer.crop_name} @ ₹${offer.offered_price_per_kg}/kg!`
+            ? t("offerAcceptedMsg", {
+                qty: offer.requested_qty_kg,
+                crop: offer.crop_name,
+                price: offer.offered_price_per_kg,
+              })
             : action === "partial"
-            ? `Confirmed ${qtyToSend} kg ${offer.crop_name}. Backup farmers are auto-matched for the remaining shortfall.`
-            : `Offer declined. Smart Supply Pooling is automatically notifying backup farmers.`,
+            ? t("offerPartialMsg", {
+                qty: qtyToSend,
+                crop: offer.crop_name,
+              })
+            : t("offerRejectedMsg"),
       });
     } catch (err) {
       setOfferFeedback({
@@ -243,18 +250,16 @@ export default function DashboardPage() {
               </div>
               <div>
                 <h2 className="text-base font-extrabold text-amber-950 sm:text-lg">
-                  Smart Supply Pooling Offer Alert ({pendingOffers.length} Pending)
+                  {t("poolOfferAlertTitle")} ({pendingOffers.length} {t("pendingWord")})
                 </h2>
-                <p className="text-xs text-amber-800">
-                  Aapke liye bulk buyer offer aaya hai — yahin se Accept, Reject ya Kam Quantity confirm karein.
-                </p>
+                <p className="text-xs text-amber-800">{t("poolOfferAlertSubtitle")}</p>
               </div>
             </div>
             <Link
               href="/farmer/pools"
               className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
             >
-              View All Pools & Payouts →
+              {t("viewAllPoolsPayouts")} →
             </Link>
           </div>
 
@@ -281,7 +286,7 @@ export default function DashboardPage() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-kisan-800"
                 >
                   <MessageSquare className="h-3.5 w-3.5" />
-                  Chat with Buyer
+                  {t("chatWithBuyerBtn")}
                 </button>
               )}
             </div>
@@ -305,19 +310,19 @@ export default function DashboardPage() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900">
-                          Order #{offer.buyer_order_ref}
+                          {t("orderWord")} #{offer.buyer_order_ref}
                         </span>
                         <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900">
-                          Grade {offer.required_grade}
+                          {t("gradeWord")} {offer.required_grade}
                         </span>
                         {offer.is_replacement && (
                           <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
-                            Fast Backup Match
+                            {t("fastBackupMatch")}
                           </span>
                         )}
                       </div>
                       <h3 className="mt-1.5 text-base font-black text-gray-900">
-                        {offer.crop_name} — Buyer: {offer.buyer_name}
+                        {offer.crop_name} — {t("buyerWord")}: {offer.buyer_name}
                       </h3>
                       <p className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-gray-600">
                         <span className="inline-flex items-center gap-1">
@@ -327,7 +332,7 @@ export default function DashboardPage() {
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <Calendar className="h-3.5 w-3.5 text-amber-600" />
-                          Delivery by: {offer.required_delivery_date}
+                          {t("deliveryByWord")}: {offer.required_delivery_date}
                         </span>
                       </p>
                     </div>
@@ -340,15 +345,15 @@ export default function DashboardPage() {
                   {/* Highlighted Quantity, Rate & Earnings Grid */}
                   <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-amber-50/70 p-3 text-center">
                     <div>
-                      <p className="text-[10px] font-bold uppercase text-amber-800">Requested Qty</p>
-                      <p className="text-sm font-black text-gray-900">{offer.requested_qty_kg} kg</p>
+                      <p className="text-[10px] font-bold uppercase text-amber-800">{t("requestedQtyLabel")}</p>
+                      <p className="text-sm font-black text-gray-900">{offer.requested_qty_kg} {t("unitKg")}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold uppercase text-amber-800">Offered Rate</p>
-                      <p className="text-sm font-black text-emerald-700">₹{offer.offered_price_per_kg}/kg</p>
+                      <p className="text-[10px] font-bold uppercase text-amber-800">{t("offeredRateLabel")}</p>
+                      <p className="text-sm font-black text-emerald-700">₹{offer.offered_price_per_kg}{t("perKg")}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold uppercase text-amber-800">Est. Payout</p>
+                      <p className="text-[10px] font-bold uppercase text-amber-800">{t("estPayoutLabel")}</p>
                       <p className="text-sm font-black text-gray-900">
                         ₹{totalPayout.toLocaleString("en-IN")}
                       </p>
@@ -368,7 +373,7 @@ export default function DashboardPage() {
                       ) : (
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       )}
-                      Accept Full ({offer.requested_qty_kg} kg)
+                      {t("acceptFullBtn")} ({offer.requested_qty_kg} {t("unitKg")})
                     </button>
 
                     <button
@@ -386,7 +391,7 @@ export default function DashboardPage() {
                       className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-100 px-3.5 py-2 text-xs font-extrabold text-amber-950 hover:bg-amber-200 disabled:opacity-50"
                     >
                       <Scale className="h-3.5 w-3.5" />
-                      Kam Quantity / Partial Deliver
+                      {t("partialDeliverBtn")}
                     </button>
 
                     <button
@@ -396,7 +401,7 @@ export default function DashboardPage() {
                       className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-extrabold text-red-700 hover:bg-red-100 disabled:opacity-50"
                     >
                       <XCircle className="h-3.5 w-3.5" />
-                      Reject Offer
+                      {t("rejectOfferBtn")}
                     </button>
                   </div>
 
@@ -405,7 +410,7 @@ export default function DashboardPage() {
                     <div className="mt-3 flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3 sm:flex-row sm:items-end">
                       <div className="flex-1">
                         <label className="block text-[11px] font-bold text-gray-700">
-                          Kitni quantity deliver kar sakte hain? (0 se {offer.requested_qty_kg} kg ke beech)
+                          {t("partialQtyPrompt", { max: offer.requested_qty_kg })}
                         </label>
                         <input
                           type="number"
@@ -421,11 +426,11 @@ export default function DashboardPage() {
                       </div>
                       <div className="flex-1">
                         <label className="block text-[11px] font-bold text-gray-700">
-                          Note (Optional)
+                          {t("optionalNoteLabel")}
                         </label>
                         <input
                           type="text"
-                          placeholder="e.g. Stock partial ready hai"
+                          placeholder={t("partialNotePlaceholder")}
                           value={partialNoteInput[offer.id] || ""}
                           onChange={(e) =>
                             setPartialNoteInput((prev) => ({ ...prev, [offer.id]: e.target.value }))
@@ -439,7 +444,7 @@ export default function DashboardPage() {
                         onClick={() => void handleDashboardOfferResponse(offer, "partial")}
                         className="min-h-10 rounded-xl bg-amber-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
                       >
-                        Confirm Partial Qty
+                        {t("confirmPartialBtn")}
                       </button>
                     </div>
                   )}
@@ -499,7 +504,7 @@ export default function DashboardPage() {
         >
           <div>
             <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-800">
-              <Layers className="h-3.5 w-3.5" /> Multi-Farmer Matching
+              <Layers className="h-3.5 w-3.5" /> {t("multiFarmerMatchingBadge")}
             </span>
             <h3 className="mt-2 text-base font-extrabold text-gray-900">
               {t("smartPoolTitle")}
@@ -517,17 +522,15 @@ export default function DashboardPage() {
         >
           <div>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
-              <PackageCheck className="h-3.5 w-3.5" /> Consent & Payouts
+              <PackageCheck className="h-3.5 w-3.5" /> {t("consentPayoutsBadge")}
             </span>
             <h3 className="mt-2 text-base font-extrabold text-gray-900">
               {t("farmerOffersTitle")}
             </h3>
-            <p className="mt-0.5 text-xs text-gray-600">
-              Accept/reject pooled buyer offers, upload weighment slips & view net lot payouts.
-            </p>
+            <p className="mt-0.5 text-xs text-gray-600">{t("farmerOffersCardDesc")}</p>
           </div>
           <span className="shrink-0 rounded-2xl bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white group-hover:bg-emerald-800">
-            Open →
+            {t("openWord")} →
           </span>
         </Link>
       </section>

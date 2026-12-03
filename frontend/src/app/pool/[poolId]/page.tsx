@@ -16,6 +16,7 @@ import {
   Truck,
   XCircle,
 } from "lucide-react";
+import { useT, useAppLanguage } from "@/i18n/LanguageContext";
 import { LotQualityDisputeModal } from "@/components/LotQualityDisputeModal";
 import {
   approvePoolMaterialChange,
@@ -31,9 +32,38 @@ import {
 import type { FarmerLotItem, PoolOrderDetail, PoolPaymentSummary } from "@/lib/types";
 
 export default function PoolOrderDetailPage() {
+  const { t } = useT();
+  const { language } = useAppLanguage();
   const params = useParams<{ poolId: string }>();
   const router = useRouter();
   const poolId = params.poolId;
+
+  const translateStatus = (s: string) => {
+    const key = `status_${s}`;
+    const res = t(key);
+    return res === key ? s.replace(/_/g, " ") : res;
+  };
+
+  const translateEventType = (ev: string) => {
+    const key = `event_${ev}`;
+    const res = t(key);
+    return res === key ? ev.toUpperCase() : res;
+  };
+
+  const translateActivityMsg = (msg: string) => {
+    if (language !== "hi") return msg;
+    return msg
+      .replace(/^Full ([\d.]+) kg secured! Review farmer breakdown to confirm\.$/i, "पूरे $1 किलो सुरक्षित हो गए! पक्का करने के लिए किसान विवरण जांचें।")
+      .replace(/^Farmer confirmed ([\d.]+) kg @ ₹([\d.]+)\/kg\.$/i, "किसान ने $1 किलो @ ₹$2/किलो पक्का किया।")
+      .replace(/^Farmer accepted ([\d.]+) kg \(partial\)\. Searching replacement for remaining ([\d.]+) kg\.$/i, "किसान ने $1 किलो (आंशिक) स्वीकार किया। बाकी $2 किलो के लिए अन्य किसान खोजे जा रहे हैं।")
+      .replace(/^Automatic replacement sent consent offers to (\d+) backup farmer\(s\) for ([\d.]+) kg\.$/i, "ऑटो-रिप्लेसमेंट द्वारा $2 किलो के लिए $1 अतिरिक्त किसान को ऑफर भेजा गया।")
+      .replace(/^Automatic replacement search found no additional farmer for remaining ([\d.]+) kg\.$/i, "बाकी $1 किलो के लिए अभी कोई अतिरिक्त किसान नहीं मिला।")
+      .replace(/^Could not find replacement for ([\d.]+) kg\.$/i, "$1 किलो के लिए विकल्प नहीं मिल सका।")
+      .replace(/^Sent offers to (\d+) farmer\(s\) using (.+)\.$/i, "$1 किसान(ों) को ऑफर भेजे गए।")
+      .replace(/^Sent consent offers to (\d+) matched farmer\(s\) \((.+)\)\.$/i, "$1 मेल खाने वाले किसान(ों) को सहमति ऑफर भेजे गए।")
+      .replace(/^Smart pooling request created; select a matching combination to send farmer offers\.$/i, "स्मार्ट पूलिंग अनुरोध बन गया; किसानों को ऑफर भेजने के लिए विकल्प चुनें।")
+      .replace(/^Buyer confirmed pooled order with (\d+) independent farmer lot\(s\)\. Proceed to payment\.$/i, "खरीदार ने $1 स्वतंत्र किसान लॉट के साथ ऑर्डर पक्का किया। अब भुगतान करें।");
+  };
 
   const [pool, setPool] = useState<PoolOrderDetail | null>(null);
   const [paySummary, setPaySummary] = useState<PoolPaymentSummary | null>(null);
@@ -205,7 +235,7 @@ export default function PoolOrderDetailPage() {
           href="/pool/new"
           className="inline-flex items-center gap-1.5 text-xs font-extrabold text-kisan-700 hover:underline"
         >
-          <ArrowLeft className="h-4 w-4" /> Back to Smart Supply Pooling
+          <ArrowLeft className="h-4 w-4" /> {t("backToSmartPool")}
         </Link>
         <div className="flex items-center gap-2">
           <button
@@ -215,14 +245,14 @@ export default function PoolOrderDetailPage() {
             className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
           >
             <Clock className="h-3.5 w-3.5" />
-            {busyAction === "timeouts" ? "Checking..." : "Sweep Offer Timeouts"}
+            {busyAction === "timeouts" ? t("checkingWord") : t("sweepTimeoutsBtn")}
           </button>
           <button
             type="button"
             onClick={loadPool}
             className="inline-flex items-center gap-1.5 rounded-xl border border-kisan-200 bg-white px-3 py-1.5 text-xs font-bold text-kisan-800 hover:bg-kisan-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh Live Status
+            <RefreshCw className="h-3.5 w-3.5" /> {t("refreshLiveStatus")}
           </button>
         </div>
       </div>
@@ -238,24 +268,24 @@ export default function PoolOrderDetailPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <span className="rounded-full bg-kisan-100 px-3 py-1 text-xs font-extrabold uppercase text-kisan-800">
-              {pool.status.replace(/_/g, " ")}
+              {translateStatus(pool.status)}
             </span>
             <h1 className="mt-2 text-2xl font-extrabold text-gray-900">
-              {pool.crop_name} Pool Order • {pool.required_qty_kg} kg (Grade {pool.required_grade})
+              {pool.crop_name} {t("poolOrderWord")} • {pool.required_qty_kg} {t("unitKg")} ({t("gradeWord")} {pool.required_grade})
             </h1>
             <p className="mt-1 text-xs text-gray-600">
-              Max Budget: ₹{pool.max_price_per_kg}/kg • Delivery: {pool.delivery_address} (
-              {pool.delivery_district}, {pool.delivery_state}) by{" "}
+              {t("maxBudgetWord")}: ₹{pool.max_price_per_kg}{t("perKg")} • {t("deliveryWord")}: {pool.delivery_address} (
+              {pool.delivery_district}, {pool.delivery_state}) {t("byWord")}{" "}
               <strong>{pool.required_delivery_date}</strong>
             </p>
           </div>
           <div className="rounded-2xl bg-kisan-50 px-4 py-3 text-right">
-            <p className="text-[11px] font-bold uppercase text-kisan-700">Total Estimated Landed Cost</p>
+            <p className="text-[11px] font-bold uppercase text-kisan-700">{t("totalEstLandedCost")}</p>
             <p className="text-2xl font-extrabold text-kisan-900">
               ₹{pool.total_estimated_landed_cost.toLocaleString("en-IN")}
             </p>
             <p className="text-[11px] text-gray-600">
-              Weighted Avg: ₹{pool.weighted_avg_price_per_kg}/kg
+              {t("weightedAvgLabel")}: ₹{pool.weighted_avg_price_per_kg}{t("perKg")}
             </p>
           </div>
         </div>
@@ -264,10 +294,10 @@ export default function PoolOrderDetailPage() {
         <div className="mt-5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
             <span className="text-kisan-800">
-              Secured: {pool.secured_qty_kg} kg / {pool.required_qty_kg} kg ({pct}%)
+              {t("securedWord")}: {pool.secured_qty_kg} {t("unitKg")} / {pool.required_qty_kg} {t("unitKg")} ({pct}%)
             </span>
             <span className={pool.remaining_qty_kg > 0 ? "text-amber-700" : "text-emerald-700"}>
-              Remaining: {pool.remaining_qty_kg} kg • Participating Farmers:{" "}
+              {t("remainingWord")}: {pool.remaining_qty_kg} {t("unitKg")} • {t("participatingFarmersWord")}:{" "}
               {pool.participating_farmers_count}
             </span>
           </div>
@@ -331,23 +361,23 @@ export default function PoolOrderDetailPage() {
         {/* Final Pooled Order Cost Breakdown & Confirm/Cancel */}
         <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl border border-gray-100 bg-gray-50 p-4 text-xs sm:grid-cols-5">
           <div>
-            <p className="text-gray-500">Weighted Product Rate</p>
-            <p className="font-extrabold text-gray-900">₹{pool.weighted_avg_price_per_kg}/kg</p>
+            <p className="text-gray-500">{t("weightedProductRate")}</p>
+            <p className="font-extrabold text-gray-900">₹{pool.weighted_avg_price_per_kg}{t("perKg")}</p>
           </div>
           <div>
-            <p className="text-gray-500">Est. Transport</p>
+            <p className="text-gray-500">{t("estTransportLabel")}</p>
             <p className="font-extrabold text-gray-900">₹{pool.estimated_transport_cost}</p>
           </div>
           <div>
-            <p className="text-gray-500">Handling Charges</p>
+            <p className="text-gray-500">{t("handlingChargesLabel")}</p>
             <p className="font-extrabold text-gray-900">₹{pool.handling_charges}</p>
           </div>
           <div>
-            <p className="text-gray-500">Platform Fee</p>
+            <p className="text-gray-500">{t("platformFeeLabel")}</p>
             <p className="font-extrabold text-gray-900">₹{pool.platform_fee}</p>
           </div>
           <div>
-            <p className="text-gray-500">Total Landed Cost</p>
+            <p className="text-gray-500">{t("totalLandedCostLabel")}</p>
             <p className="font-extrabold text-kisan-800">₹{pool.total_estimated_landed_cost}</p>
           </div>
         </div>
@@ -363,9 +393,7 @@ export default function PoolOrderDetailPage() {
               className="inline-flex items-center gap-2 rounded-2xl bg-emerald-700 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />
-              {busyAction === "confirm"
-                ? "Confirming..."
-                : "Confirm Pooled Order & Lock Farmer Lots"}
+              {busyAction === "confirm" ? t("confirmingWord") : t("confirmPoolBtn")}
             </button>
             <button
               type="button"
@@ -374,7 +402,7 @@ export default function PoolOrderDetailPage() {
               className="inline-flex items-center gap-2 rounded-2xl border border-red-300 bg-red-50 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-100"
             >
               <XCircle className="h-4 w-4" />
-              Cancel Order & Release Reserved Stock
+              {t("cancelPoolBtn")}
             </button>
           </div>
         )}
@@ -390,12 +418,12 @@ export default function PoolOrderDetailPage() {
                 SANDBOX / MOCK PAYMENT FLOW (Simulated Gateway — No Real Money / No RBI Nodal Custody)
               </span>
               <h2 className="mt-2 text-lg font-extrabold text-gray-900">
-                Protected Order Payment Summary
+                {t("protectedPaymentTitle")}
               </h2>
               <p className="mt-0.5 text-xs text-gray-600">{paySummary.compliance_notice}</p>
             </div>
             <div className="text-right">
-              <p className="text-xs font-bold text-gray-500">Total Payable</p>
+              <p className="text-xs font-bold text-gray-500">{t("totalPayableLabel")}</p>
               <p className="text-2xl font-extrabold text-indigo-900">
                 ₹{paySummary.total_payable_amount.toLocaleString("en-IN")}
               </p>
@@ -404,21 +432,21 @@ export default function PoolOrderDetailPage() {
 
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
             <div className="rounded-xl bg-indigo-50/60 p-3 text-xs">
-              <p className="text-gray-500">Produce Subtotal</p>
+              <p className="text-gray-500">{t("produceSubtotalLabel")}</p>
               <p className="font-extrabold text-gray-900">₹{paySummary.subtotal_produce_amount}</p>
             </div>
             <div className="rounded-xl bg-indigo-50/60 p-3 text-xs">
-              <p className="text-gray-500">Transport Charges</p>
+              <p className="text-gray-500">{t("transportChargesLabel")}</p>
               <p className="font-extrabold text-gray-900">₹{paySummary.transport_charges}</p>
             </div>
             <div className="rounded-xl bg-indigo-50/60 p-3 text-xs">
-              <p className="text-gray-500">Handling + Platform</p>
+              <p className="text-gray-500">{t("handlingPlatformLabel")}</p>
               <p className="font-extrabold text-gray-900">
                 ₹{paySummary.handling_charges} + ₹{paySummary.other_charges}
               </p>
             </div>
             <div className="rounded-xl bg-indigo-50/60 p-3 text-xs">
-              <p className="text-gray-500">Gateway Status</p>
+              <p className="text-gray-500">{t("gatewayStatusLabel")}</p>
               <p className="font-extrabold uppercase text-indigo-800">
                 {paySummary.existing_payment ? paySummary.existing_payment.status : "not initiated"}
               </p>
@@ -434,8 +462,8 @@ export default function PoolOrderDetailPage() {
             >
               <CreditCard className="h-4 w-4" />
               {busyAction === "pay_init"
-                ? "Creating Sandbox Order..."
-                : "Initiate Protected Payment (Sandbox PG)"}
+                ? t("creatingSandboxOrder")
+                : t("initiatePaymentBtn")}
             </button>
           )}
 
@@ -443,8 +471,7 @@ export default function PoolOrderDetailPage() {
             paySummary.existing_payment.status === "initiated" && (
               <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 p-4">
                 <span className="text-xs font-bold text-indigo-900">
-                  Order Ref: {paySummary.existing_payment.provider_order_ref} • Choose Sandbox
-                  Gateway Simulation Outcome:
+                  {t("orderWord")} Ref: {paySummary.existing_payment.provider_order_ref}
                 </span>
                 <button
                   type="button"
@@ -454,7 +481,7 @@ export default function PoolOrderDetailPage() {
                   }
                   className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-800"
                 >
-                  Simulate Payment Captured (Success)
+                  {t("simulateCapturedBtn")}
                 </button>
                 <button
                   type="button"
@@ -462,7 +489,7 @@ export default function PoolOrderDetailPage() {
                   onClick={() => handleSandboxOutcome(paySummary.existing_payment!.id, "failed")}
                   className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700"
                 >
-                  Simulate Payment Failed
+                  {t("simulateFailedBtn")}
                 </button>
               </div>
             )}
@@ -488,12 +515,9 @@ export default function PoolOrderDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-lg font-extrabold text-gray-900">
-                Farmer-Wise Independent Lots ({pool.lots.length})
+                {t("farmerLotsTitle")} ({pool.lots.length})
               </h2>
-              <p className="text-xs text-gray-600">
-                Accept, partially accept, reject, or dispute each farmer&apos;s lot independently.
-                Accepted farmers become eligible for payout immediately without waiting for disputed lots.
-              </p>
+              <p className="text-xs text-gray-600">{t("farmerLotsDesc")}</p>
             </div>
           </div>
 
@@ -565,7 +589,7 @@ export default function PoolOrderDetailPage() {
                     className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-2 text-xs font-extrabold text-white hover:bg-kisan-800"
                   >
                     <PackageCheck className="h-4 w-4" />
-                    Inspect & Verify Quality / Dispute
+                    {t("inspectVerifyLotBtn")}
                   </button>
                   <button
                     type="button"
@@ -574,7 +598,7 @@ export default function PoolOrderDetailPage() {
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-kisan-300 bg-kisan-50 px-3 py-2 text-xs font-extrabold text-kisan-800 hover:bg-kisan-100 disabled:opacity-50"
                   >
                     <MessageSquare className="h-4 w-4" />
-                    Chat
+                    {t("chatNow")}
                   </button>
                 </div>
               </div>
@@ -586,7 +610,7 @@ export default function PoolOrderDetailPage() {
       {/* Individual Farmer Consent Offers */}
       <section className="rounded-3xl border border-gray-200 bg-white p-6 shadow-sm">
         <h2 className="text-base font-extrabold text-gray-900">
-          Individual Farmer Offers & Replacements ({pool.offers.length})
+          {t("individualOffersTitle")} ({pool.offers.length})
         </h2>
         <div className="mt-3 space-y-2.5">
           {pool.offers.map((off) => (
@@ -599,16 +623,16 @@ export default function PoolOrderDetailPage() {
                   {off.farmer_name || off.farmer_id}
                   {off.is_replacement && (
                     <span className="rounded-md bg-blue-100 px-2 py-0.5 text-[10px] font-extrabold text-blue-800">
-                      AUTO-REPLACEMENT
+                      {t("autoReplacementBadge")}
                     </span>
                   )}
                 </p>
                 <p className="text-gray-500">
-                  {off.farmer_district || "-"} • {off.distance_km ?? 0} km • Requested:{" "}
-                  {off.requested_qty_kg} kg @ ₹{off.offered_price_per_kg}/kg • Accepted:{" "}
-                  <strong>{off.accepted_qty_kg} kg</strong>
+                  {off.farmer_district || "-"} • {off.distance_km ?? 0} km • {t("requestedWord")}:{" "}
+                  {off.requested_qty_kg} {t("unitKg")} @ ₹{off.offered_price_per_kg}{t("perKg")} • {t("acceptedWord")}:{" "}
+                  <strong>{off.accepted_qty_kg} {t("unitKg")}</strong>
                   {off.farmer_counter_price_per_kg
-                    ? ` (Counter ₹${off.farmer_counter_price_per_kg}/kg)`
+                    ? ` (${t("counterWord")} ₹${off.farmer_counter_price_per_kg}${t("perKg")})`
                     : ""}
                 </p>
               </div>
@@ -622,7 +646,7 @@ export default function PoolOrderDetailPage() {
                     className="inline-flex items-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-xs hover:bg-kisan-800 disabled:opacity-50"
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
-                    {busyAction === `chat_${off.id}` ? "Opening..." : "Chat with Seller"}
+                    {busyAction === `chat_${off.id}` ? t("loading") : t("chatWithSellerBtn")}
                   </button>
                 )}
                 <span
@@ -634,7 +658,7 @@ export default function PoolOrderDetailPage() {
                       : "bg-gray-100 text-gray-800"
                   }`}
                 >
-                  {off.status}
+                  {translateStatus(off.status)}
                 </span>
               </div>
             </div>
@@ -645,12 +669,12 @@ export default function PoolOrderDetailPage() {
       {/* Meaningful Activity Log */}
       {pool.activities.length > 0 && (
         <section className="rounded-3xl border border-gray-200 bg-white p-6 shadow-sm">
-          <h2 className="text-base font-extrabold text-gray-900">Order Progress Updates</h2>
+          <h2 className="text-base font-extrabold text-gray-900">{t("orderProgressTitle")}</h2>
           <ul className="mt-3 space-y-2 text-xs text-gray-700">
             {pool.activities.map((act) => (
               <li key={act.id} className="rounded-xl bg-gray-50 px-3 py-2">
-                <strong className="uppercase text-kisan-800">{act.event_type}:</strong>{" "}
-                {act.message}
+                <strong className="uppercase text-kisan-800">{translateEventType(act.event_type)}:</strong>{" "}
+                {translateActivityMsg(act.message)}
               </li>
             ))}
           </ul>

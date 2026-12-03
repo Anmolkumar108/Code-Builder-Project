@@ -193,15 +193,13 @@ export function AppNavbar() {
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 text-xs font-bold">
             <div className="flex items-center gap-2">
               <BellRing className="h-4 w-4 animate-bounce" />
-              <span>
-                You have {pendingPoolOffersCount} new Smart Supply Pooling offer(s) waiting for your response!
-              </span>
+              <span>{t("navPoolAlertBanner", { count: pendingPoolOffersCount })}</span>
             </div>
             <Link
               href="/"
               className="rounded-lg bg-white px-3 py-1 text-[11px] font-extrabold text-amber-900 shadow-xs hover:bg-amber-50"
             >
-              Review on Dashboard →
+              {t("reviewOnDashboardBtn")} →
             </Link>
           </div>
         </div>
