@@ -117,20 +117,20 @@ async function fetchWithColdStartRetry(
     try {
       const res = await fetch(url, options);
       if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
-        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
         continue;
       }
       return res;
     } catch (err) {
       lastErr = err;
       if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
         continue;
       }
     }
   }
   throw lastErr instanceof Error
-    ? new Error("Backend server is waking up or unreachable. Please wait 30 seconds and retry.")
+    ? new Error("Backend server is waking up (~30s on free hosting) or the image/request connection timed out. Please retry.")
     : new Error("Network error reaching backend server");
 }
 
@@ -145,7 +145,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   const method = (init.method || "GET").toUpperCase();
-  const maxRetries = method === "GET" ? 2 : 1;
+  const maxRetries = method === "GET" ? 3 : 0;
   const res = await fetchWithColdStartRetry(
     `${API_BASE_URL}${path}`,
     {

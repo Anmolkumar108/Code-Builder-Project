@@ -77,7 +77,7 @@ def create_and_send_otp(
         channel=channel,
         purpose=purpose,
         otp_hash=hash_otp(norm_id, purpose, otp),
-        expires_at=now + timedelta(minutes=5),
+        expires_at=now + timedelta(minutes=10),
     )
     db.add(record)
     db.commit()

@@ -1,9 +1,10 @@
+import gc
 from io import BytesIO
 import re
 from typing import Optional
 
 from fastapi import HTTPException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.services.security import clean_aadhaar_digits
 
@@ -51,7 +52,7 @@ def verify_aadhaar_card_image(image_bytes: bytes, expected_aadhaar: str) -> dict
     try:
         img = Image.open(BytesIO(image_bytes))
         img.verify()
-        img = Image.open(BytesIO(image_bytes)).convert("RGB")
+        img = ImageOps.exif_transpose(Image.open(BytesIO(image_bytes))).convert("RGB")
     except (UnidentifiedImageError, Exception) as exc:
         raise HTTPException(
             status_code=400,
@@ -65,10 +66,15 @@ def verify_aadhaar_card_image(image_bytes: bytes, expected_aadhaar: str) -> dict
             detail="Aadhaar photo resolution is too small; please upload a clear card photo",
         )
 
+    # Downscale multi-megapixel smartphone photos so RapidOCR runs fast (~0.3s) and stays well under 512MB RAM
+    if max(width, height) > 1024:
+        img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+
     import numpy as np
 
     engine = _get_ocr_engine()
     result, _ = engine(np.array(img))
+    gc.collect()
     lines = [str(item[1]) for item in (result or []) if len(item) >= 2]
     full_text = _normalize_digits(" ".join(lines))
     lower_text = full_text.lower()
