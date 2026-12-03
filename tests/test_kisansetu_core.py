@@ -38,7 +38,12 @@ from app.routers.lots_payments import (  # noqa: E402
     list_buyer_pool_lots_and_settlements,
     sandbox_confirm_payment,
 )
-from app.routers.pooling import confirm_pooled_order, create_pool_order, respond_to_pool_offer  # noqa: E402
+from app.routers.pooling import (  # noqa: E402
+    confirm_pooled_order,
+    create_pool_order,
+    dispatch_strategy_offers,
+    respond_to_pool_offer,
+)
 from app.routers.users import (  # noqa: E402
     delete_or_anonymize_my_account,
     get_dpdp_privacy_notice,
@@ -450,4 +455,40 @@ def test_smart_pool_hindi_search_and_partial_confirm_flow(db_session):
     assert confirmed_partial.status == "confirmed"
     assert confirmed_partial.required_qty_kg == 10.0
     assert len(confirmed_partial.lots) == 1
+
+    # 2. Too-low price gives clear diagnostics; relaxing via dispatch_strategy_offers immediately finds sellers
+    strict_pool = create_pool_order(
+        PoolOrderCreateRequest(
+            crop_name="Desi Potato",
+            category="vegetables",
+            required_qty=20,
+            unit="kg",
+            max_price=5,
+            price_unit="kg",
+            required_grade="A",
+            delivery_address="Kankarbagh, Patna",
+            delivery_district="Patna",
+            delivery_state="Bihar",
+            max_distance_km=500,
+            required_delivery_date="30-12-2026",
+            strategy="lowest_cost",
+            auto_send_offers=False,
+        ),
+        current_user=buyer,
+        db=db_session,
+    )
+    assert len(strict_pool.offers) == 0
+    assert strict_pool.diagnostics is not None and "कीमत" in strict_pool.diagnostics
+
+    relaxed = dispatch_strategy_offers(
+        strict_pool.id,
+        strategy="lowest_cost",
+        offer_timeout_minutes=720,
+        max_price_per_kg=25.0,
+        max_distance_km=500.0,
+        current_user=buyer,
+        db=db_session,
+    )
+    assert len(relaxed.offers) >= 1
+    assert relaxed.status == "collecting_consent"
 

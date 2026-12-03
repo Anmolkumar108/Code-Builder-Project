@@ -46,6 +46,7 @@ from app.services.pool_lifecycle import (
 from app.services.pool_matcher import (
     canonicalize_crop,
     compute_pool_combinations,
+    diagnose_pool_matching_gaps,
     normalize_price_to_per_kg,
     normalize_weight_to_kg,
 )
@@ -160,6 +161,7 @@ def build_pool_detail_out(pool: PoolOrder, db: Session, include_combinations: bo
     )
 
     combos = []
+    diagnostics_msg: Optional[str] = None
     if include_combinations and pool.status in {"matching", "collecting_consent", "awaiting_buyer_approval"}:
         combos = compute_pool_combinations(
             db=db,
@@ -175,6 +177,20 @@ def build_pool_detail_out(pool: PoolOrder, db: Session, include_combinations: bo
             max_distance_km=pool.max_distance_km,
             required_delivery_date=pool.required_delivery_date,
         )
+        if not any(c["allocations"] for c in combos):
+            diagnostics_msg = diagnose_pool_matching_gaps(
+                db=db,
+                buyer_id=pool.buyer_id,
+                crop_name=pool.crop_name,
+                required_grade=pool.required_grade,
+                max_price_per_kg=pool.max_price_per_kg,
+                delivery_lat=pool.delivery_lat,
+                delivery_lng=pool.delivery_lng,
+                delivery_district=pool.delivery_district,
+                delivery_state=pool.delivery_state,
+                max_distance_km=pool.max_distance_km,
+                required_delivery_date=pool.required_delivery_date,
+            )
 
     active_offers = [o for o in offers if o.status in {"accepted", "partial_accepted"}]
     participating_farmers = len({o.farmer_id for o in active_offers}) or len({l.farmer_id for l in lots})
@@ -215,6 +231,7 @@ def build_pool_detail_out(pool: PoolOrder, db: Session, include_combinations: bo
         status=pool.status,
         needs_buyer_decision=pool.needs_buyer_decision,
         decision_reason=pool.decision_reason,
+        diagnostics=diagnostics_msg,
         expires_at=pool.expires_at,
         created_at=pool.created_at,
         combinations=combos,
@@ -440,10 +457,12 @@ def dispatch_strategy_offers(
     pool_id: str,
     strategy: PoolStrategy = Query(default="lowest_cost"),
     offer_timeout_minutes: int = Query(default=720, ge=1, le=2880),
+    max_price_per_kg: Optional[float] = Query(default=None, gt=0),
+    max_distance_km: Optional[float] = Query(default=None, gt=0, le=2500),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Send consent offers to farmers from a chosen combination strategy."""
+    """Send consent offers to farmers from a chosen combination strategy (supports relaxing price/distance)."""
     pool = db.query(PoolOrder).filter(PoolOrder.id == pool_id).first()
     if not pool:
         raise HTTPException(status_code=404, detail="Pool order not found")
@@ -451,6 +470,11 @@ def dispatch_strategy_offers(
         raise HTTPException(status_code=403, detail="Only the buyer can send offers")
     if pool.status not in {"matching", "collecting_consent", "awaiting_buyer_approval"}:
         raise HTTPException(status_code=400, detail=f"Cannot dispatch offers in status {pool.status}")
+
+    if max_price_per_kg is not None:
+        pool.max_price_per_kg = round(max_price_per_kg, 2)
+    if max_distance_km is not None:
+        pool.max_distance_km = round(max_distance_km, 1)
 
     recalculate_pool_totals(pool, db)
     existing_offers = db.query(PoolOffer).filter(PoolOffer.pool_order_id == pool.id).all()
@@ -491,7 +515,23 @@ def dispatch_strategy_offers(
     )
     chosen = next((c for c in combos if c["strategy"] == strategy), combos[0])
     if not chosen["allocations"]:
-        raise HTTPException(status_code=400, detail="No eligible matching farmers available for remaining quantity")
+        diag = diagnose_pool_matching_gaps(
+            db=db,
+            buyer_id=pool.buyer_id,
+            crop_name=pool.crop_name,
+            required_grade=pool.required_grade,
+            max_price_per_kg=pool.max_price_per_kg,
+            delivery_lat=pool.delivery_lat,
+            delivery_lng=pool.delivery_lng,
+            delivery_district=pool.delivery_district,
+            delivery_state=pool.delivery_state,
+            max_distance_km=pool.max_distance_km,
+            required_delivery_date=pool.required_delivery_date,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=diag or "No eligible matching farmers available for remaining quantity",
+        )
 
     pool.strategy = strategy
     deadline = datetime.now(timezone.utc) + timedelta(minutes=offer_timeout_minutes)

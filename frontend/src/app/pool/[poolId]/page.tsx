@@ -72,6 +72,9 @@ export default function PoolOrderDetailPage() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [inspectingLot, setInspectingLot] = useState<FarmerLotItem | null>(null);
+  const [chosenStrategy, setChosenStrategy] = useState<"lowest_cost" | "closest" | "fastest">("lowest_cost");
+  const [relaxPrice, setRelaxPrice] = useState("");
+  const [relaxDist, setRelaxDist] = useState("");
 
   const handleOpenOfferChat = async (offerId: string) => {
     setBusyAction(`chat_${offerId}`);
@@ -91,6 +94,9 @@ export default function PoolOrderDetailPage() {
       setError(null);
       const data = await fetchPoolOrderDetail(poolId);
       setPool(data);
+      setChosenStrategy((data.strategy as "lowest_cost" | "closest" | "fastest") || "lowest_cost");
+      setRelaxPrice((prev) => prev || String(data.max_price_per_kg));
+      setRelaxDist((prev) => prev || String(Math.max(data.max_distance_km, 300)));
       if (
         [
           "confirmed",
@@ -155,15 +161,17 @@ export default function PoolOrderDetailPage() {
     }
   };
 
-  const handleRedispatchRemaining = async () => {
+  const handleRedispatchRemaining = async (useRelaxed = false) => {
     if (!pool) return;
     setBusyAction("redispatch");
     setError(null);
     try {
       const updated = await sendPoolOffers(
         poolId,
-        (pool.strategy as "lowest_cost" | "closest" | "fastest") || "lowest_cost",
-        720
+        chosenStrategy || (pool.strategy as "lowest_cost" | "closest" | "fastest") || "lowest_cost",
+        720,
+        useRelaxed && relaxPrice ? Number(relaxPrice) : undefined,
+        useRelaxed && relaxDist ? Number(relaxDist) : undefined
       );
       setPool(updated);
     } catch (err) {
@@ -357,7 +365,7 @@ export default function PoolOrderDetailPage() {
                   <button
                     type="button"
                     disabled={busyAction === "redispatch"}
-                    onClick={handleRedispatchRemaining}
+                    onClick={() => void handleRedispatchRemaining(false)}
                     className="rounded-xl bg-kisan-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-kisan-800 disabled:opacity-50"
                   >
                     🔄 बचे हुए {pool.remaining_qty_kg} kg के लिए नए किसानों को ऑफ़र भेजें
@@ -662,6 +670,128 @@ export default function PoolOrderDetailPage() {
           </div>
         </section>
       )}
+
+      {/* Matching Strategy Selection & Send Offers (When Pool Created Without Dispatched Offers) */}
+      {pool.offers.length === 0 &&
+        ["matching", "awaiting_buyer_approval"].includes(pool.status) && (
+          <section className="rounded-3xl border-2 border-kisan-300 bg-white p-6 shadow-sm space-y-4">
+            <div>
+              <span className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold text-amber-900">
+                चरण 2: किसान चुनें और ऑफ़र भेजें
+              </span>
+              <h2 className="mt-2 text-lg font-extrabold text-gray-900">
+                {language === "hi"
+                  ? "उपलब्ध किसान पूल संयोजन (Combinations)"
+                  : "Select Matched Farmer Combination to Send Offers"}
+              </h2>
+            </div>
+
+            {pool.diagnostics && (
+              <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs font-bold text-amber-950">
+                ⚠️ {pool.diagnostics}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {pool.combinations.map((combo) => {
+                const active = chosenStrategy === combo.strategy;
+                return (
+                  <div
+                    key={combo.strategy}
+                    onClick={() => setChosenStrategy(combo.strategy)}
+                    className={`cursor-pointer rounded-2xl border p-4 transition ${
+                      active
+                        ? "border-kisan-600 bg-kisan-50/70 ring-2 ring-kisan-200"
+                        : "border-gray-200 bg-white hover:border-kisan-300"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="rounded-lg bg-kisan-700 px-2.5 py-1 text-xs font-extrabold text-white">
+                          {combo.label}
+                        </span>
+                        <span className="ml-2 text-xs font-bold text-gray-800">
+                          {combo.farmer_count} किसान • {combo.fulfillable_qty_kg} kg उपलब्ध
+                        </span>
+                      </div>
+                      <span className="text-sm font-extrabold text-kisan-900">
+                        पहुँच लागत: ₹{combo.total_estimated_landed_cost.toLocaleString("en-IN")} (₹
+                        {combo.landed_per_quintal ?? Math.round(combo.weighted_avg_price_per_kg * 100)}/क्विंटल)
+                      </span>
+                    </div>
+                    {combo.allocations.length > 0 && (
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        {combo.allocations.map((a) => (
+                          <div key={a.listing_id} className="flex items-center justify-between rounded-xl border bg-white px-3 py-2 text-xs">
+                            <span>
+                              <strong>{a.farmer_name}</strong> ({a.farmer_district}, {a.distance_km} km)
+                            </span>
+                            <span className="font-extrabold text-kisan-800">
+                              {a.allocated_qty_kg} kg @ ₹{a.unit_price_per_kg}/kg
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {(pool.combinations.find((c) => c.strategy === chosenStrategy)?.allocations.length ?? 0) > 0 ? (
+              <button
+                type="button"
+                disabled={busyAction === "redispatch"}
+                onClick={() => void handleRedispatchRemaining(false)}
+                className="w-full rounded-2xl bg-emerald-700 py-3.5 text-sm font-extrabold text-white shadow-md hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {busyAction === "redispatch"
+                  ? "किसानों को ऑफ़र भेजे जा रहे हैं..."
+                  : `🚀 चुने गए किसानों को सहमति ऑफ़र भेजें (${chosenStrategy.replace("_", " ")})`}
+              </button>
+            ) : (
+              <div className="rounded-2xl border border-kisan-200 bg-kisan-50/70 p-4 space-y-3">
+                <p className="text-xs font-bold text-kisan-900">
+                  कीमत सीमा (₹/kg) या दूरी (km) बढ़ाकर राज्य-भर से उपलब्ध किसान खोजें:
+                </p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700">अधिकतम कीमत (₹/kg)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="any"
+                      value={relaxPrice}
+                      onChange={(e) => setRelaxPrice(e.target.value)}
+                      className="mt-1 w-full rounded-xl border bg-white px-3 py-2 text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700">अधिकतम दूरी (km)</label>
+                    <input
+                      type="number"
+                      min="10"
+                      max="2500"
+                      value={relaxDist}
+                      onChange={(e) => setRelaxDist(e.target.value)}
+                      className="mt-1 w-full rounded-xl border bg-white px-3 py-2 text-sm font-bold"
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      disabled={busyAction === "redispatch"}
+                      onClick={() => void handleRedispatchRemaining(true)}
+                      className="w-full rounded-xl bg-kisan-700 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-kisan-800"
+                    >
+                      🔍 नए फ़िल्टर से खोजें व ऑफ़र भेजें
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
       {/* Individual Farmer Consent Offers */}
       <section className="rounded-3xl border border-gray-200 bg-white p-6 shadow-sm">

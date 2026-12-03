@@ -135,11 +135,27 @@ def is_grade_compatible(listing_grade: str, required_grade: str) -> bool:
     return lst_rank >= req_rank
 
 
+def _parse_date_ymd(raw: Optional[str]) -> Optional[str]:
+    """Normalize YYYY-MM-DD or DD-MM-YYYY strings into YYYY-MM-DD for safe comparison."""
+    if not raw:
+        return None
+    s = raw.strip()[:10]
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return s if len(s) == 10 and s[4] == "-" else None
+
+
 def canonicalize_crop(crop_name: str) -> str:
     terms = expand_crop_search_terms(crop_name)
     for t in terms:
         if t in CROP_SYNONYMS:
             return CROP_SYNONYMS[t]
+    for tok in crop_name.strip().lower().replace("(", " ").replace(")", " ").split():
+        if tok in CROP_SYNONYMS:
+            return CROP_SYNONYMS[tok]
     return terms[-1] if terms else crop_name.strip().lower()
 
 
@@ -218,8 +234,10 @@ def _find_eligible_candidates(
         lst_terms = set(expand_crop_search_terms(lst.crop_name))
         lst_canon = canonicalize_crop(lst.crop_name)
         lst_terms.add(lst_canon)
-        crop_match = bool(terms & lst_terms) or any(
-            t in lst.crop_name.lower() for t in terms if len(t) >= 3
+        crop_match = (
+            lst_canon == canonical
+            or bool(terms & lst_terms)
+            or any(t in lst.crop_name.lower() for t in terms if len(t) >= 3)
         )
         if not crop_match:
             continue
@@ -233,8 +251,9 @@ def _find_eligible_candidates(
             continue
 
         today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        eff_avail = (lst.available_from or lst.harvest_date or today_str)[:10]
-        if required_delivery_date and eff_avail > required_delivery_date[:10]:
+        eff_avail = _parse_date_ymd(lst.available_from or lst.harvest_date) or today_str
+        req_date_norm = _parse_date_ymd(required_delivery_date)
+        if req_date_norm and eff_avail > req_date_norm:
             continue
 
         dist_km = _estimate_distance_for_listing(
@@ -439,3 +458,84 @@ def compute_pool_combinations(
         _build_combination_for_strategy(candidates, required_qty_kg, strat)
         for strat in ("lowest_cost", "closest", "fastest")
     ]
+
+
+def diagnose_pool_matching_gaps(
+    db: Session,
+    buyer_id: str,
+    crop_name: str,
+    required_grade: str,
+    max_price_per_kg: float,
+    delivery_lat: Optional[float],
+    delivery_lng: Optional[float],
+    delivery_district: str,
+    delivery_state: str,
+    max_distance_km: float,
+    required_delivery_date: str,
+) -> Optional[str]:
+    """Explain clearly in Hindi+English why active listings for this crop were filtered out."""
+    terms = set(expand_crop_search_terms(crop_name))
+    canonical = canonicalize_crop(crop_name)
+    terms.add(canonical)
+    req_date_norm = _parse_date_ymd(required_delivery_date)
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    listings = (
+        db.query(Listing)
+        .options(joinedload(Listing.seller))
+        .filter(Listing.listing_type == "sell", Listing.status == "active")
+        .all()
+    )
+
+    same_crop = []
+    for lst in listings:
+        lst_canon = canonicalize_crop(lst.crop_name)
+        lst_terms = set(expand_crop_search_terms(lst.crop_name))
+        lst_terms.add(lst_canon)
+        if lst_canon == canonical or (terms & lst_terms) or any(t in lst.crop_name.lower() for t in terms if len(t) >= 3):
+            same_crop.append(lst)
+
+    if not same_crop:
+        return f"बाज़ार में '{crop_name}' की कोई सक्रिय बेचने वाली लिस्टिंग नहीं मिली।"
+
+    other_sellers = [l for l in same_crop if l.seller_id != buyer_id and l.seller and l.seller.is_active]
+    if not other_sellers:
+        return f"'{crop_name}' की लिस्टिंग आपके अपने खाते की है (खरीदार अपनी ही लिस्टिंग से पूल नहीं बना सकता)।"
+
+    with_stock = [l for l in other_sellers if get_available_qty_kg(l) > 0]
+    if not with_stock:
+        return f"'{crop_name}' की {len(other_sellers)} लिस्टिंग मिलीं, लेकिन उनका सारा स्टॉक पहले से रिज़र्व/बुक हो चुका है।"
+
+    reasons = []
+    grade_ok = [l for l in with_stock if is_grade_compatible(l.quality_grade, required_grade)]
+    if not grade_ok:
+        grades = sorted({l.quality_grade for l in with_stock})
+        reasons.append(f"ग्रेड: उपलब्ध ग्रेड {', '.join(grades)} (माँगा गया: {required_grade})")
+
+    price_ok = [l for l in (grade_ok or with_stock) if l.price_per_kg <= max_price_per_kg]
+    if not price_ok:
+        min_p = min(l.price_per_kg for l in (grade_ok or with_stock))
+        reasons.append(f"कीमत: न्यूनतम उपलब्ध ₹{min_p:g}/kg है जबकि आपका अधिकतम बजट ₹{max_price_per_kg:g}/kg है")
+
+    pool_check = price_ok or grade_ok or with_stock
+    dist_ok = [
+        l for l in pool_check
+        if _estimate_distance_for_listing(l.seller, delivery_lat, delivery_lng, delivery_district, delivery_state) <= max_distance_km
+    ]
+    if not dist_ok:
+        min_d = min(
+            _estimate_distance_for_listing(l.seller, delivery_lat, delivery_lng, delivery_district, delivery_state)
+            for l in pool_check
+        )
+        reasons.append(f"दूरी: सबसे नज़दीकी किसान {min_d:g} km दूर है (सीमा {max_distance_km:g} km रखी गई)")
+
+    date_ok = [
+        l for l in (dist_ok or pool_check)
+        if not req_date_norm or (_parse_date_ymd(l.available_from or l.harvest_date) or today_str) <= req_date_norm
+    ]
+    if not date_ok:
+        reasons.append(f"तारीख: फसल तैयार होने की तारीख {required_delivery_date} के बाद की है")
+
+    if not reasons:
+        return None
+    return " | ".join(reasons)

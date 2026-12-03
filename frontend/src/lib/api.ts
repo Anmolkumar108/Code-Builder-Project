@@ -619,12 +619,22 @@ export async function fetchPoolOrderDetail(poolId: string): Promise<PoolOrderDet
 export async function sendPoolOffers(
   poolId: string,
   strategy: PoolStrategy,
-  offerTimeoutMinutes = 720
+  offerTimeoutMinutes = 720,
+  maxPricePerKg?: number,
+  maxDistanceKm?: number
 ): Promise<PoolOrderDetail> {
+  const sp = new URLSearchParams({
+    strategy,
+    offer_timeout_minutes: String(offerTimeoutMinutes),
+  });
+  if (maxPricePerKg !== undefined && maxPricePerKg > 0) {
+    sp.set("max_price_per_kg", String(maxPricePerKg));
+  }
+  if (maxDistanceKm !== undefined && maxDistanceKm > 0) {
+    sp.set("max_distance_km", String(maxDistanceKm));
+  }
   return apiFetch<PoolOrderDetail>(
-    `/api/pools/${encodeURIComponent(poolId)}/send-offers?strategy=${encodeURIComponent(
-      strategy
-    )}&offer_timeout_minutes=${offerTimeoutMinutes}`,
+    `/api/pools/${encodeURIComponent(poolId)}/send-offers?${sp.toString()}`,
     { method: "POST" }
   );
 }

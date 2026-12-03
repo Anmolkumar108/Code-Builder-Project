@@ -53,7 +53,7 @@ export default function NewPoolOrderPage() {
   const [deliveryState, setDeliveryState] = useState("Bihar");
   const [deliveryLat, setDeliveryLat] = useState<number | undefined>(25.5941);
   const [deliveryLng, setDeliveryLng] = useState<number | undefined>(85.1376);
-  const [maxDistanceKm, setMaxDistanceKm] = useState("150");
+  const [maxDistanceKm, setMaxDistanceKm] = useState("500");
   const [requiredDate, setRequiredDate] = useState(defaultDeliveryDate());
   const [specifications, setSpecifications] = useState(
     "Clean dry Grade-A table potatoes packed in 25kg/50kg breathable sacks."
@@ -127,10 +127,14 @@ export default function NewPoolOrderPage() {
     );
   };
 
-  const handleFindMatches = async (e: React.FormEvent) => {
+  const handleFindMatches = async (e: React.FormEvent, autoDispatch = false) => {
     e.preventDefault();
     if (!loggedIn) {
-      setError("Please sign in as a Buyer first to create a Smart Supply Pool order.");
+      setError(
+        hi
+          ? "स्मार्ट सप्लाई पूल ऑर्डर बनाने के लिए पहले खरीदार के रूप में लॉगिन करें।"
+          : "Please sign in as a Buyer first to create a Smart Supply Pool order."
+      );
       return;
     }
     setSubmitting(true);
@@ -154,9 +158,13 @@ export default function NewPoolOrderPage() {
         specifications: specifications.trim() || undefined,
         strategy,
         negotiation_enabled: negotiationEnabled,
-        offer_timeout_minutes: Number(offerTimeoutMinutes),
-        auto_send_offers: false,
+        offer_timeout_minutes: Number(offerTimeoutMinutes) || 720,
+        auto_send_offers: autoDispatch,
       });
+      if (autoDispatch && created.offers.length > 0) {
+        router.push(`/pool/${created.id}`);
+        return;
+      }
       setPreviewPool(created);
       setSelectedStrategy(strategy);
       const refreshed = await fetchMyPoolOrders();
@@ -263,7 +271,7 @@ export default function NewPoolOrderPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Form Card */}
         <form
-          onSubmit={handleFindMatches}
+          onSubmit={(e) => void handleFindMatches(e, false)}
           className="space-y-4 rounded-3xl border border-kisan-200 bg-white p-6 shadow-sm lg:col-span-5"
         >
           <h2 className="text-lg font-extrabold text-kisan-900">1. Buyer Purchase Requirement</h2>
@@ -484,20 +492,42 @@ export default function NewPoolOrderPage() {
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-kisan-700 px-5 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-kisan-800 disabled:opacity-60"
-          >
-            <Layers className="h-4 w-4" />
-            {submitting ? "Searching Matching Farmers..." : "Find Matching Farmer Pools"}
-          </button>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-kisan-700 px-4 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-kisan-800 disabled:opacity-60"
+            >
+              <Layers className="h-4 w-4" />
+              {submitting
+                ? hi
+                  ? "किसान खोजे जा रहे हैं..."
+                  : "Searching..."
+                : hi
+                ? "1️⃣ मैच प्रीव्यू देखें"
+                : "1️⃣ Preview Matches"}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={(e) => void handleFindMatches(e, true)}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 px-4 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <Send className="h-4 w-4" />
+              {hi ? "🚀 सीधे खोजें व ऑफ़र भेजें" : "🚀 Match & Send Offers"}
+            </button>
+          </div>
         </form>
 
         {/* Right Panel: Matching Combinations Preview OR Recent Pools */}
         <div className="space-y-5 lg:col-span-7">
           {previewPool ? (
             <div className="rounded-3xl border border-kisan-200 bg-white p-6 shadow-sm">
+              {previewPool.diagnostics && (
+                <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-bold text-amber-950">
+                  ⚠️ {previewPool.diagnostics}
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-4">
                 <div>
                   <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900">

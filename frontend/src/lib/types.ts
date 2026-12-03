@@ -610,6 +610,7 @@ export interface PoolOrderDetail {
   status: string;
   needs_buyer_decision: boolean;
   decision_reason: string | null;
+  diagnostics?: string | null;
   expires_at: string;
   created_at: string;
   combinations: PoolCombination[];

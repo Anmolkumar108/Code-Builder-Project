@@ -263,6 +263,7 @@ class PoolOrderDetailOut(BaseModel):
     status: str
     needs_buyer_decision: bool
     decision_reason: Optional[str] = None
+    diagnostics: Optional[str] = None
     expires_at: datetime
     created_at: datetime
     combinations: List[PoolCombinationOut] = Field(default_factory=list)
