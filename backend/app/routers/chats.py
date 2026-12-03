@@ -1,10 +1,13 @@
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Dict, List, Literal, Optional
+import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 
+from app.config import settings
 from app.db import SessionLocal, get_db
 from app.deps import build_listing_out, build_user_public, get_current_user
 from app.models.listing import Listing
@@ -54,9 +57,11 @@ manager = ConnectionManager()
 
 
 class MessageCreateRestRequest(BaseModel):
-    message_type: Literal["text", "offer", "call_signal"] = "text"
+    message_type: Literal["text", "offer", "call_signal", "voice_note", "photo"] = "text"
     content: str = Field(..., min_length=1, max_length=2000)
     source_lang: Optional[str] = None
+    media_url: Optional[str] = None
+    media_type: Optional[Literal["audio", "image"]] = None
     offer_qty_kg: Optional[float] = Field(default=None, gt=0)
     offer_price_per_kg: Optional[float] = Field(default=None, gt=0)
 
@@ -104,8 +109,10 @@ def _create_and_save_message(
     source_lang: str,
     offer_qty_kg: Optional[float] = None,
     offer_price_per_kg: Optional[float] = None,
+    media_url: Optional[str] = None,
+    media_type: Optional[str] = None,
 ) -> Message:
-    allowed_types = {"text", "offer", "call_signal"}
+    allowed_types = {"text", "offer", "call_signal", "voice_note", "photo"}
     if message_type not in allowed_types:
         raise HTTPException(status_code=400, detail=f"Unsupported message_type: {message_type}")
     clean_content = content.strip()
@@ -126,6 +133,8 @@ def _create_and_save_message(
         message_type=msg_type,
         content=clean_content,
         source_lang=source_lang,
+        media_url=media_url,
+        media_type=media_type,
         offer_qty_kg=offer_qty_kg if msg_type == "offer" else None,
         offer_price_per_kg=offer_price_per_kg if msg_type == "offer" else None,
         offer_status=offer_status,
@@ -249,6 +258,50 @@ async def send_chat_message_rest(
         source_lang=payload.source_lang or current_user.preferred_language,
         offer_qty_kg=payload.offer_qty_kg,
         offer_price_per_kg=payload.offer_price_per_kg,
+        media_url=payload.media_url,
+        media_type=payload.media_type,
+    )
+    out = MessageOut.model_validate(msg)
+    await manager.broadcast(chat_id, out.model_dump(mode="json"))
+    return out
+
+
+@router.post("/api/chats/{chat_id}/media", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
+async def upload_chat_media_message(
+    chat_id: str,
+    file: UploadFile = File(...),
+    media_type: Literal["audio", "image"] = Form("image"),
+    caption: Optional[str] = Form(None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Upload a voice note (audio) or crop/weighment photo into the chat room."""
+    chat = _get_chat_for_participant(chat_id, current_user.id, db)
+    raw = await file.read()
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Media file must be between 1 byte and 5 MB")
+
+    ext = Path(file.filename or ("voice.webm" if media_type == "audio" else "photo.jpg")).suffix.lower()
+    allowed_exts = {".webm", ".ogg", ".mp3", ".wav", ".m4a"} if media_type == "audio" else {".jpg", ".jpeg", ".png", ".webp"}
+    if ext not in allowed_exts:
+        ext = ".webm" if media_type == "audio" else ".jpg"
+
+    settings.public_media_path.mkdir(parents=True, exist_ok=True)
+    fname = f"chat_{media_type}_{uuid.uuid4().hex[:12]}{ext}"
+    (settings.public_media_path / fname).write_bytes(raw)
+    media_url = f"/media/{fname}"
+    msg_type = "voice_note" if media_type == "audio" else "photo"
+    default_caption = "Voice note message" if media_type == "audio" else "Shared photo"
+
+    msg = _create_and_save_message(
+        db=db,
+        chat=chat,
+        sender_id=current_user.id,
+        message_type=msg_type,
+        content=(caption or default_caption).strip(),
+        source_lang=current_user.preferred_language,
+        media_url=media_url,
+        media_type=media_type,
     )
     out = MessageOut.model_validate(msg)
     await manager.broadcast(chat_id, out.model_dump(mode="json"))

@@ -626,7 +626,7 @@ export default function ExternalAdminDashboard() {
 
                       <div className="grid grid-cols-2 gap-3 pt-2 text-xs">
                         <div className="rounded-2xl bg-slate-50 p-3">
-                          <span className="text-slate-500">Escrow Held / Released</span>
+                          <span className="text-slate-500">Protected Payment (Sandbox) Held / Released</span>
                           <p className="mt-1 font-extrabold text-slate-900">
                             ₹{overview.escrow_held_amount} / ₹{overview.escrow_released_amount}
                           </p>
@@ -1051,7 +1051,7 @@ export default function ExternalAdminDashboard() {
                             {d.crop_name} — {d.agreed_qty_kg} kg @ ₹{d.agreed_price_per_kg}/kg (₹{d.total_amount})
                           </p>
                           <p className="text-slate-600">
-                            Buyer: {d.buyer_name} • Seller: {d.seller_name} • Escrow:{" "}
+                            Buyer: {d.buyer_name} • Seller: {d.seller_name} • Protected Payment (Sandbox):{" "}
                             <strong className="uppercase">{d.escrow_status}</strong>
                           </p>
                         </div>
@@ -1064,9 +1064,9 @@ export default function ExternalAdminDashboard() {
                                 try {
                                   await updateDealEscrow(d.id, st);
                                   await loadAll();
-                                  showToast(`Deal escrow updated to ${st}`);
+                                  showToast(`Protected payment (Sandbox) status updated to ${st}`);
                                 } catch (err) {
-                                  setError(err instanceof Error ? err.message : "Failed to update deal escrow");
+                                  setError(err instanceof Error ? err.message : "Failed to update payment status");
                                 }
                               }}
                               className={`rounded-xl px-2.5 py-1 font-bold uppercase ${

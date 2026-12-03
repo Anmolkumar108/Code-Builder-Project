@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Layers,
   PackageCheck,
+  Truck,
 } from "lucide-react";
 import { useT } from "@/i18n/LanguageContext";
 import {
@@ -90,6 +91,7 @@ export function AppNavbar() {
     { href: "/sell", label: t("navSell"), icon: Sprout },
     { href: "/pool/new", label: t("navPool"), icon: Layers },
     { href: "/farmer/pools", label: t("navFarmerLots"), icon: PackageCheck },
+    { href: "/freight", label: t("navFreight"), icon: Truck },
     { href: "/chats", label: t("navChats"), icon: MessageSquare },
   ];
 

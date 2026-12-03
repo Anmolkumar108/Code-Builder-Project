@@ -26,7 +26,8 @@ class PoolOrderCreateRequest(BaseModel):
     specifications: Optional[str] = Field(default=None, max_length=1000)
     strategy: PoolStrategy = "lowest_cost"
     negotiation_enabled: bool = True
-    offer_timeout_minutes: int = Field(default=60, ge=1, le=2880)
+    lead_aggregator_id: Optional[str] = None
+    offer_timeout_minutes: int = Field(default=720, ge=1, le=2880)
     auto_send_offers: bool = True
 
 
@@ -36,6 +37,7 @@ class PoolMatchAllocationOut(BaseModel):
     farmer_name: str
     farmer_district: str
     is_aadhaar_verified: bool
+    verification_tier: str = "phone"
     trust_score: int
     avg_rating: float
     quality_grade: str
@@ -44,7 +46,10 @@ class PoolMatchAllocationOut(BaseModel):
     unit_price_per_kg: float
     distance_km: float
     est_transport_share: float
+    estimated_spoilage_loss: float = 0.0
     landed_unit_cost: float
+    landed_per_quintal: float = 0.0
+    ranking_score: float = 50.0
     harvest_date: Optional[str] = None
     available_from: Optional[str] = None
     availability_status: str = "available_now"
@@ -60,6 +65,10 @@ class PoolCombinationOut(BaseModel):
     weighted_avg_price_per_kg: float
     estimated_transport_cost: float
     handling_charges: float
+    estimated_spoilage_loss: float = 0.0
+    split_penalty_amount: float = 0.0
+    platform_fee: float = 0.0
+    landed_per_quintal: float = 0.0
     total_estimated_landed_cost: float
     allocations: List[PoolMatchAllocationOut]
 
@@ -239,12 +248,16 @@ class PoolOrderDetailOut(BaseModel):
     specifications: Optional[str] = None
     strategy: str
     negotiation_enabled: bool
+    lead_aggregator_id: Optional[str] = None
+    lead_aggregator_name: Optional[str] = None
     secured_qty_kg: float
     remaining_qty_kg: float
     participating_farmers_count: int
     weighted_avg_price_per_kg: float
     estimated_transport_cost: float
     handling_charges: float
+    estimated_spoilage_loss: float = 0.0
+    split_penalty_amount: float = 0.0
     platform_fee: float
     total_estimated_landed_cost: float
     status: str
@@ -296,6 +309,15 @@ class MutualConsentDecisionRequest(BaseModel):
 class PaymentInitiateRequest(BaseModel):
     idempotency_key: str = Field(..., min_length=6, max_length=120)
     provider_name: Literal["sandbox_pg"] = "sandbox_pg"
+
+
+class BuyerLoadingConfirmRequest(BaseModel):
+    loaded_qty_kg: float = Field(..., gt=0)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class BuyerShortfallActionRequest(BaseModel):
+    action: Literal["find_nearby_seller", "refund_remaining"]
 
 
 class SandboxPaymentConfirmRequest(BaseModel):

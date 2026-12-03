@@ -17,14 +17,14 @@ interface LanguageContextValue {
 }
 
 const LanguageContext = createContext<LanguageContextValue>({
-  language: "en",
+  language: "hi",
   setLanguage: async () => {},
-  speechLocale: "en-IN",
+  speechLocale: "hi-IN",
   isRtl: false,
 });
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [language, setLanguageState] = useState<LanguageCode>("en");
+  const [language, setLanguageState] = useState<LanguageCode>("hi");
 
   useEffect(() => {
     const stored =
@@ -35,7 +35,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     const initial =
       (stored && SUPPORTED_LANGUAGES.some((l) => l.code === stored) ? stored : null) ||
       (userLang && SUPPORTED_LANGUAGES.some((l) => l.code === userLang) ? userLang : null) ||
-      "en";
+      "hi";
     setLanguageState(initial);
     i18n.changeLanguage(initial);
   }, []);

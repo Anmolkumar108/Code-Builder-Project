@@ -114,7 +114,9 @@ export default function AuthPage() {
 
   const [password, setPassword] = useState("");
   const [showRegPw, setShowRegPw] = useState(false);
-  const [role, setRole] = useState<"farmer" | "buyer" | "both">("farmer");
+  const [role, setRole] = useState<string>("farmer");
+  const [village, setVillage] = useState("");
+  const [dpdpConsent, setDpdpConsent] = useState(true);
   const [preferredLang, setPreferredLang] = useState<LanguageCode>(language);
 
   const [profilePhoto, setProfilePhoto] = useState<File | null>(null);
@@ -383,6 +385,8 @@ export default function AuthPage() {
         fd.append("phone", phone.trim());
       }
       fd.append("address_line", addressLine.trim());
+      if (village.trim()) fd.append("village", village.trim());
+      fd.append("dpdp_consent", String(dpdpConsent));
       fd.append("district", district.trim());
       fd.append("state", stateName.trim());
       if (pincode.trim()) fd.append("pincode", pincode.trim());
@@ -585,7 +589,34 @@ export default function AuthPage() {
                     <Shield className="h-4 w-4 text-purple-700" />
                     <span>Admin Command Center</span>
                   </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleDemoQuickLogin("farm_a@kisansetu.demo")}
+                    className="min-h-11 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    🌾 Kisan A (Pool 20kg Demo)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleDemoQuickLogin("fpo@kisansetu.demo")}
+                    className="min-h-11 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-left text-xs font-semibold text-teal-900 hover:bg-teal-100"
+                  >
+                    🏢 Patna FPO (Lead Aggregator)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleDemoQuickLogin("vehicle@kisansetu.demo")}
+                    className="min-h-11 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-left text-xs font-semibold text-orange-900 hover:bg-orange-100 sm:col-span-2"
+                  >
+                    🚚 Mahendra Transport (Vehicle Owner)
+                  </button>
                 </div>
+                <p className="mt-2 text-[11px] font-medium text-amber-800">
+                  ⚠️ Demo Mode (SANDBOX): सभी डेमो खातों का पासवर्ड <code>demo1234</code> है। भुगतान व आधार सत्यापन सैंडबॉक्स मोड में चलते हैं।
+                </p>
               </div>
             </form>
           )}
@@ -933,11 +964,17 @@ export default function AuthPage() {
                       </label>
                       <select
                         value={role}
-                        onChange={(e) => setRole(e.target.value as "farmer" | "buyer" | "both")}
+                        onChange={(e) => setRole(e.target.value)}
                         className="min-h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm"
                       >
-                        <option value="farmer">{t("roleFarmer")}</option>
-                        <option value="buyer">{t("roleBuyer")}</option>
+                        <option value="farmer">{t("roleFarmer")} (Farmer)</option>
+                        <option value="fpo">FPO / किसान उत्पादक संगठन</option>
+                        <option value="trader">व्यापारी (Trader)</option>
+                        <option value="wholesaler">थोक विक्रेता (Wholesaler)</option>
+                        <option value="retailer">खुदरा विक्रेता (Retailer)</option>
+                        <option value="processor">खाद्य-प्रसंस्करण (Processor)</option>
+                        <option value="vehicle_owner">वाहन मालिक (Vehicle Owner)</option>
+                        <option value="buyer">{t("roleBuyer")} (Buyer)</option>
                         <option value="both">{t("roleBoth")}</option>
                       </select>
                     </div>
@@ -959,6 +996,31 @@ export default function AuthPage() {
                       </select>
                     </div>
                   </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-gray-700">
+                      गाँव / कस्बा (Village)
+                    </label>
+                    <input
+                      type="text"
+                      value={village}
+                      onChange={(e) => setVillage(e.target.value)}
+                      placeholder="उदा. बिहटा गाँव"
+                      className="min-h-11 w-full rounded-xl border border-gray-300 px-3 text-sm"
+                    />
+                  </div>
+
+                  <label className="flex items-start gap-2 rounded-xl border border-kisan-200 bg-kisan-50/70 p-3 text-xs text-kisan-900">
+                    <input
+                      type="checkbox"
+                      checked={dpdpConsent}
+                      onChange={(e) => setDpdpConsent(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong>DPDP निजता सहमति:</strong> मेरा आधार/फ़ोन कभी सार्वजनिक नहीं दिखेगा। फ़ोन नंबर केवल डील स्वीकार होने के बाद व मेरी सहमति से दिखेगा। भुगतान सुविधा <strong>SANDBOX / डेमो</strong> है।
+                    </span>
+                  </label>
 
                   <button
                     type="button"

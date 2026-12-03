@@ -875,3 +875,186 @@ export async function fetchCropAutoPreview(
   );
 }
 
+// ------------------ DEAL WORKFLOW, FREIGHT, REPORTS & DPDP ------------------
+
+export async function fetchDealDetail(dealId: string) {
+  return apiFetch<import("./types").DealDetailOut>(`/api/deals/${encodeURIComponent(dealId)}/detail`);
+}
+
+export async function transitionDealState(
+  dealId: string,
+  payload: {
+    action: "offer" | "counter" | "accept" | "start_delivery" | "mark_delivered" | "mark_paid" | "close" | "cancel" | "dispute";
+    qty_kg?: number;
+    price_per_kg?: number;
+    pickup_location?: string;
+    delivery_date?: string;
+    share_phone_after_accept?: boolean;
+    note?: string;
+  }
+) {
+  return apiFetch<import("./types").DealDetailOut>(`/api/deals/${encodeURIComponent(dealId)}/transition`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function openDealSummaryHtml(dealId: string) {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE_URL}/api/deals/${encodeURIComponent(dealId)}/summary`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error("Failed to load deal summary");
+  const html = await res.text();
+  const win = window.open("", "_blank");
+  if (win) {
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  }
+}
+
+export async function uploadChatMedia(chatId: string, file: File, mediaType: "audio" | "image", caption?: string) {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("media_type", mediaType);
+  if (caption) fd.append("caption", caption);
+  return apiFetch<import("./types").MessageOut>(`/api/chats/${encodeURIComponent(chatId)}/media`, {
+    method: "POST",
+    body: fd,
+  });
+}
+
+export async function reportListing(listingId: string, reason: string) {
+  return apiFetch<{ id: string; status: string }>(`/api/listings/${encodeURIComponent(listingId)}/report`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function fetchVehicles(filters?: {
+  from_district?: string;
+  to_district?: string;
+  load_mode?: string;
+}) {
+  const sp = new URLSearchParams();
+  if (filters?.from_district) sp.set("from_district", filters.from_district);
+  if (filters?.to_district) sp.set("to_district", filters.to_district);
+  if (filters?.load_mode) sp.set("load_mode", filters.load_mode);
+  const qs = sp.toString();
+  return apiFetch<import("./types").VehicleOut[]>(`/api/logistics/vehicles${qs ? `?${qs}` : ""}`);
+}
+
+export async function createVehicleListing(payload: {
+  vehicle_type: string;
+  vehicle_number?: string;
+  capacity_quintal: number;
+  route_from_district: string;
+  route_to_district: string;
+  available_date: string;
+  rate_per_km: number;
+  allow_shared_load: boolean;
+  wait_minutes_limit: number;
+}) {
+  return apiFetch<import("./types").VehicleOut>("/api/logistics/vehicles", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function bookVehicleFreight(
+  vehicleId: string,
+  payload: {
+    cargo_qty_quintal: number;
+    distance_km: number;
+    load_mode: "full" | "shared";
+    deal_id?: string;
+    pool_order_id?: string;
+  }
+) {
+  return apiFetch<import("./types").VehicleBookingOut>(
+    `/api/logistics/vehicles/${encodeURIComponent(vehicleId)}/book`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+}
+
+export async function fetchMyVehicleBookings() {
+  return apiFetch<import("./types").VehicleBookingOut[]>("/api/logistics/bookings/my");
+}
+
+export async function recordVehicleLoadingCheck(
+  bookingId: string,
+  payload: { quality_ok: boolean; measured_qty_kg: number; notes?: string }
+) {
+  return apiFetch<import("./types").VehicleBookingOut>(
+    `/api/logistics/bookings/${encodeURIComponent(bookingId)}/loading-check`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+}
+
+export async function updateVehicleWaitStatus(
+  bookingId: string,
+  payload: { wait_status: "waiting" | "rescheduled" | "loaded"; reason: string }
+) {
+  return apiFetch<import("./types").VehicleBookingOut>(
+    `/api/logistics/bookings/${encodeURIComponent(bookingId)}/wait-reschedule`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+}
+
+export async function deleteMyAccountDpdp() {
+  return apiFetch<{ erased: boolean; dpdp_status: string }>("/api/users/me", {
+    method: "DELETE",
+  });
+}
+
+export async function uploadBusinessProof(file: File) {
+  const fd = new FormData();
+  fd.append("proof_doc", file);
+  return apiFetch<{ verification_tier: string; trust_score: number }>("/api/users/me/business-proof", {
+    method: "POST",
+    body: fd,
+  });
+}
+
+// ------------------ BUYER POOL LOT SETTLEMENT & LOADING ------------------
+
+export async function fetchBuyerPoolLots(): Promise<{
+  items: import("./types").BuyerPoolSettlementGroup[];
+  is_sandbox: boolean;
+}> {
+  return apiFetch<{
+    items: import("./types").BuyerPoolSettlementGroup[];
+    is_sandbox: boolean;
+  }>("/api/lots/buyer/my");
+}
+
+export async function buyerConfirmLotLoaded(
+  lotId: string,
+  payload: { loaded_qty_kg: number; notes?: string }
+) {
+  return apiFetch<import("./types").BuyerPoolLotItem>(
+    `/api/lots/${encodeURIComponent(lotId)}/buyer-confirm-loading`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function triggerLotShortfallAction(
+  lotId: string,
+  action: "find_nearby_seller" | "refund_remaining"
+) {
+  return apiFetch<{
+    action: string;
+    shortfall_kg: number;
+    replacement_offers_sent?: number;
+    refunded_amount?: number;
+    message: string;
+  }>(`/api/lots/${encodeURIComponent(lotId)}/shortfall-action`, {
+    method: "POST",
+    body: JSON.stringify({ action }),
+  });
+}
+

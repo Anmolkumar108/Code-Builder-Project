@@ -1,21 +1,32 @@
 from datetime import datetime, timezone
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
-from app.models.trade import Deal, Logistics
+from app.models.trade import Deal, Logistics, Vehicle, VehicleBooking
 from app.models.user import User
 from app.routers.deals import complete_deal_atomic
 from app.schemas.trade import (
+    LoadingQualityCheckRequest,
     LogisticsBookRequest,
     LogisticsEstimateRequest,
     LogisticsEstimateResponse,
     LogisticsOut,
+    LogisticsRescheduleRequest,
     LogisticsStatusUpdateRequest,
+    VehicleBookingOut,
+    VehicleBookRequest,
+    VehicleCreateRequest,
+    VehicleOut,
 )
-from app.services.geo_logistics import compute_user_distance_km, estimate_transport_cost
+from app.services.geo_logistics import (
+    compute_quintal_km_fare_split,
+    compute_user_distance_km,
+    estimate_transport_cost,
+)
 
 
 router = APIRouter(prefix="/api/logistics", tags=["logistics"])
@@ -87,6 +98,197 @@ def book_logistics(
     db.commit()
     db.refresh(logistics)
     return LogisticsOut.model_validate(logistics)
+
+
+@router.get("/vehicles", response_model=List[VehicleOut])
+def list_available_vehicles(
+    from_district: Optional[str] = Query(default=None),
+    to_district: Optional[str] = Query(default=None),
+    available_date: Optional[str] = Query(default=None),
+    load_mode: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """Search registered vehicle owner trucks/trolleys for full or shared freight booking."""
+    q = db.query(Vehicle).options(joinedload(Vehicle.owner)).filter(Vehicle.status == "available")
+    if from_district and from_district.strip():
+        q = q.filter(Vehicle.route_from_district.ilike(f"%{from_district.strip()}%"))
+    if to_district and to_district.strip():
+        q = q.filter(Vehicle.route_to_district.ilike(f"%{to_district.strip()}%"))
+    if available_date and available_date.strip():
+        q = q.filter(Vehicle.available_date == available_date.strip())
+    if load_mode == "shared":
+        q = q.filter(Vehicle.allow_shared_load.is_(True))
+    vehicles = q.order_by(Vehicle.created_at.desc()).all()
+    out: List[VehicleOut] = []
+    for v in vehicles:
+        data = VehicleOut.model_validate(v).model_dump()
+        data["owner_name"] = v.owner.name if v.owner else None
+        out.append(VehicleOut(**data))
+    return out
+
+
+@router.post("/vehicles", response_model=VehicleOut, status_code=status.HTTP_201_CREATED)
+def register_vehicle_listing(
+    payload: VehicleCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Vehicle Owner registers a truck/trolley route, capacity (quintal), and availability date."""
+    vehicle = Vehicle(
+        owner_id=current_user.id,
+        vehicle_type=payload.vehicle_type,
+        vehicle_number=payload.vehicle_number,
+        capacity_kg=round(payload.capacity_quintal * 100.0, 2),
+        route_from_district=payload.route_from_district.strip(),
+        route_to_district=payload.route_to_district.strip(),
+        available_date=payload.available_date.strip(),
+        rate_per_km=payload.rate_per_km,
+        allow_shared_load=payload.allow_shared_load,
+        wait_minutes_limit=payload.wait_minutes_limit,
+        status="available",
+    )
+    db.add(vehicle)
+    db.commit()
+    db.refresh(vehicle)
+    data = VehicleOut.model_validate(vehicle).model_dump()
+    data["owner_name"] = current_user.name
+    return VehicleOut(**data)
+
+
+@router.post("/vehicles/{vehicle_id}/book", response_model=VehicleBookingOut, status_code=status.HTTP_201_CREATED)
+def book_vehicle_freight(
+    vehicle_id: str,
+    payload: VehicleBookRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Book full or shared freight with proportional quintal-km fare splitting."""
+    vehicle = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+    if not vehicle or vehicle.status != "available":
+        raise HTTPException(status_code=404, detail="Vehicle not available")
+    if payload.load_mode == "shared" and not vehicle.allow_shared_load:
+        raise HTTPException(status_code=400, detail="This vehicle only accepts full-load bookings")
+
+    cargo_kg = round(payload.cargo_qty_quintal * 100.0, 2)
+    existing_bookings = db.query(VehicleBooking).filter(VehicleBooking.vehicle_id == vehicle_id).all()
+    used_kg = sum(b.cargo_qty_kg for b in existing_bookings)
+    if payload.load_mode == "full" and existing_bookings:
+        raise HTTPException(status_code=400, detail="Vehicle already has shared cargo; select shared load or another vehicle")
+    if used_kg + cargo_kg > vehicle.capacity_kg:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Exceeds vehicle capacity ({(vehicle.capacity_kg - used_kg)/100:g} quintal left)",
+        )
+
+    total_trip_fare = round(max(350.0, payload.distance_km * vehicle.rate_per_km), 2)
+    existing_qtl_kms = sum(b.quintal_km for b in existing_bookings)
+    allocated_fare, share_ratio, qtl_km = compute_quintal_km_fare_split(
+        total_trip_fare=total_trip_fare,
+        new_cargo_kg=cargo_kg,
+        new_distance_km=payload.distance_km,
+        existing_quintal_kms=existing_qtl_kms,
+    )
+    if payload.load_mode == "full":
+        allocated_fare = total_trip_fare
+        share_ratio = 1.0
+
+    # Re-allocate existing shared bookings proportionally when a new co-shipper joins
+    if existing_bookings:
+        new_total_qtl_km = existing_qtl_kms + qtl_km
+        for eb in existing_bookings:
+            eb.fare_share_ratio = round(eb.quintal_km / new_total_qtl_km, 4)
+            eb.allocated_fare = round(total_trip_fare * eb.fare_share_ratio, 2)
+
+    booking = VehicleBooking(
+        vehicle_id=vehicle.id,
+        deal_id=payload.deal_id,
+        pool_order_id=payload.pool_order_id,
+        shipper_id=current_user.id,
+        load_mode=payload.load_mode,
+        cargo_qty_kg=cargo_kg,
+        distance_km=payload.distance_km,
+        quintal_km=qtl_km,
+        allocated_fare=allocated_fare,
+        fare_share_ratio=share_ratio,
+        wait_status="scheduled",
+    )
+    if payload.load_mode == "full" or (used_kg + cargo_kg >= vehicle.capacity_kg):
+        vehicle.status = "booked"
+
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    return VehicleBookingOut.model_validate(booking)
+
+
+@router.get("/bookings/my", response_model=List[VehicleBookingOut])
+def list_my_vehicle_bookings(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """List freight bookings created by user or assigned to user's vehicles."""
+    my_vehicle_ids = [v.id for v in db.query(Vehicle).filter(Vehicle.owner_id == current_user.id).all()]
+    q = db.query(VehicleBooking).filter(
+        (VehicleBooking.shipper_id == current_user.id)
+        | (VehicleBooking.vehicle_id.in_(my_vehicle_ids or ["__none__"]))
+    )
+    return [VehicleBookingOut.model_validate(b) for b in q.order_by(VehicleBooking.created_at.desc()).all()]
+
+
+@router.post("/bookings/{booking_id}/loading-check", response_model=VehicleBookingOut)
+def record_loading_point_check(
+    booking_id: str,
+    payload: LoadingQualityCheckRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Record buyer loading-point quality check and actual weighment inside the booking & deal."""
+    booking = db.query(VehicleBooking).filter(VehicleBooking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Vehicle booking not found")
+
+    booking.buyer_loading_quality_ok = payload.quality_ok
+    booking.loading_measured_kg = round(payload.measured_qty_kg, 2)
+    booking.loading_notes = payload.notes
+    booking.wait_status = "loaded"
+
+    if booking.deal_id:
+        lg = db.query(Logistics).filter(Logistics.deal_id == booking.deal_id).first()
+        if lg:
+            lg.buyer_loading_quality_ok = payload.quality_ok
+            lg.loading_measured_kg = round(payload.measured_qty_kg, 2)
+            lg.loading_checked_at = datetime.now(timezone.utc)
+            if lg.delivery_status == "pickup_scheduled":
+                lg.delivery_status = "picked_up"
+
+    db.commit()
+    db.refresh(booking)
+    return VehicleBookingOut.model_validate(booking)
+
+
+@router.post("/bookings/{booking_id}/wait-reschedule", response_model=VehicleBookingOut)
+def update_wait_or_reschedule(
+    booking_id: str,
+    payload: LogisticsRescheduleRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Apply pickup wait-time rule or reschedule delivery cleanly."""
+    booking = db.query(VehicleBooking).filter(VehicleBooking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Vehicle booking not found")
+
+    booking.wait_status = payload.wait_status
+    booking.reschedule_reason = payload.reason.strip()
+    if booking.deal_id:
+        lg = db.query(Logistics).filter(Logistics.deal_id == booking.deal_id).first()
+        if lg:
+            lg.reschedule_reason = payload.reason.strip()
+            lg.updated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(booking)
+    return VehicleBookingOut.model_validate(booking)
 
 
 @router.get("/deal/{deal_id}", response_model=LogisticsOut)

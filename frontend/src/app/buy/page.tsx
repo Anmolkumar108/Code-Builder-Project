@@ -21,6 +21,7 @@ import {
   getOrCreateChat,
   getStoredToken,
   getStoredUser,
+  reportListing,
   resolveMediaUrl,
 } from "@/lib/api";
 import { formatPriceByUnit, fromKg } from "@/lib/units";
@@ -37,6 +38,7 @@ export default function BuyMarketplacePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [chattingId, setChattingId] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [reportMsg, setReportMsg] = useState<string | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentUserName, setCurrentUserName] = useState<string | null>(null);
   const [unit, setUnit] = useState<UnitType>("kg");
@@ -307,6 +309,11 @@ export default function BuyMarketplacePage() {
           {chatError}
         </div>
       )}
+      {reportMsg && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-amber-900">
+          {reportMsg}
+        </div>
+      )}
 
       {loadError && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs font-semibold text-amber-900">
@@ -405,6 +412,11 @@ export default function BuyMarketplacePage() {
                         {t("perKg")} • ₹{item.price_per_quintal}
                         {t("perQuintal")}
                       </p>
+                      {item.landed_est_per_quintal && (
+                        <p className="mt-1 inline-block rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                          पहुँच कीमत ₹{item.landed_est_per_quintal}/क्विंटल
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -417,6 +429,9 @@ export default function BuyMarketplacePage() {
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="rounded-full bg-kisan-100 px-2 py-0.5 text-[10px] font-extrabold text-kisan-900">
+                        T-Score {item.seller.seller_trust_score ?? item.seller.trust_score}
+                      </span>
                       <span className="inline-flex items-center gap-0.5 font-bold text-amber-700">
                         <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
                         {item.seller.avg_rating.toFixed(1)}
@@ -473,6 +488,23 @@ export default function BuyMarketplacePage() {
                     >
                       {t("viewDetails")} →
                     </Link>
+                    {currentUserId && currentUserId !== item.seller.id && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await reportListing(item.id, "Suspected fake or misleading price/photo");
+                            setReportMsg("🚩 लिस्टिंग एडमिन जाँच के लिए रिपोर्ट कर दी गई है।");
+                          } catch (err) {
+                            setChatError(err instanceof Error ? err.message : "Report failed");
+                          }
+                        }}
+                        className="inline-flex min-h-10 items-center rounded-xl border border-red-200 bg-red-50 px-2.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                        title="Report fake listing"
+                      >
+                        🚩 रिपोर्ट
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>

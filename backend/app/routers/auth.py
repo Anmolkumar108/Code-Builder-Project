@@ -167,6 +167,7 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
             "email": form.get("email") or None,
             "phone": form.get("phone") or None,
             "otp_token": form.get("otp_token"),
+            "village": form.get("village") or None,
             "address_line": form.get("address_line"),
             "district": form.get("district"),
             "state": form.get("state"),
@@ -174,6 +175,7 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
             "latitude": _parse_optional_float(form.get("latitude")),
             "longitude": _parse_optional_float(form.get("longitude")),
             "aadhaar_number": form.get("aadhaar_number") or None,
+            "dpdp_consent": str(form.get("dpdp_consent") or "true").lower() in {"true", "1", "yes"},
         }
         try:
             payload = RegisterRequest(**raw)
@@ -246,6 +248,15 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
         photo_url = await save_public_media(profile_photo, prefix="avatar")
 
     telemetry = extract_device_telemetry(request)
+    eff_tier = "photo_kyc" if is_verified else "phone"
+    initial_t_score = compute_trust_score(
+        is_aadhaar_verified=is_verified,
+        total_deals=0,
+        avg_rating=0.0,
+        rating_count=0,
+        has_location_profile=True,
+        verification_tier=eff_tier,
+    )
 
     user = User(
         name=data["name"].strip(),
@@ -255,6 +266,7 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
         role=data["role"],
         preferred_language=preferred_lang,
         photo_url=photo_url,
+        village=data.get("village").strip() if data.get("village") else None,
         address_line=data["address_line"].strip(),
         district=data["district"].strip(),
         state=data["state"].strip(),
@@ -262,14 +274,12 @@ async def register_user(request: Request, db: Session = Depends(get_db)):
         latitude=data.get("latitude"),
         longitude=data.get("longitude"),
         is_aadhaar_verified=is_verified,
+        verification_tier=eff_tier,
+        dpdp_consent_at=datetime.now(timezone.utc) if data.get("dpdp_consent", True) else None,
         is_active=True,
-        trust_score=compute_trust_score(
-            is_aadhaar_verified=is_verified,
-            total_deals=0,
-            avg_rating=0.0,
-            rating_count=0,
-            has_location_profile=True,
-        ),
+        trust_score=initial_t_score,
+        buyer_trust_score=initial_t_score,
+        seller_trust_score=initial_t_score,
         registration_ip=telemetry["ip"],
         last_login_ip=telemetry["ip"],
         device_type=telemetry["device_type"],

@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
-from typing import List
+from typing import List, Optional
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -20,6 +20,8 @@ from app.models.pooling import (
 )
 from app.models.user import User
 from app.schemas.pooling import (
+    BuyerLoadingConfirmRequest,
+    BuyerShortfallActionRequest,
     FarmerLotOut,
     LotDeliveryUpdateRequest,
     LotDisputeResolveRequest,
@@ -35,10 +37,11 @@ from app.services.pool_lifecycle import (
     log_pool_activity,
     recalculate_pool_totals,
     release_offer_reservation,
+    trigger_automatic_replacement,
 )
 from app.services.pool_matcher import compute_pool_combinations
 from app.services.payment_provider import get_payment_provider
-from app.services.pricing_units import compute_trust_score
+from app.services.pricing_units import compute_trust_score, refresh_user_trust_scores
 from app.services.settlement_engine import (
     execute_idempotent_farmer_payout,
     sync_lot_settlement_record,
@@ -66,12 +69,18 @@ def _sync_master_pool_status(pool: PoolOrder, db: Session) -> None:
 
 
 def _consume_lot_listing_stock(lot: FarmerLot, accepted_qty: float, db: Session) -> None:
-    """Finalize physical stock deduction and release remaining reservation for a verified lot."""
+    """Finalize physical stock deduction and release remaining reservation/commitment for a verified lot."""
     listing = db.query(Listing).filter(Listing.id == lot.listing_id).first()
     if listing:
-        listing.reserved_qty_kg = max(
-            0.0, round((listing.reserved_qty_kg or 0.0) - lot.agreed_qty_kg, 3)
-        )
+        rem_agreed = lot.agreed_qty_kg
+        committed = float(getattr(listing, "committed_qty_kg", 0.0) or 0.0)
+        if committed >= rem_agreed:
+            listing.committed_qty_kg = max(0.0, round(committed - rem_agreed, 3))
+        else:
+            listing.committed_qty_kg = 0.0
+            listing.reserved_qty_kg = max(
+                0.0, round((listing.reserved_qty_kg or 0.0) - (rem_agreed - committed), 3)
+            )
         listing.quantity_kg = max(0.0, round(listing.quantity_kg - accepted_qty, 3))
         if listing.quantity_kg <= 0:
             listing.status = "sold_out"
@@ -82,16 +91,11 @@ def _consume_lot_listing_stock(lot: FarmerLot, accepted_qty: float, db: Session)
         if seller:
             seller.total_sold_kg = round(seller.total_sold_kg + accepted_qty, 3)
             seller.total_deals += 1
-            seller.trust_score = compute_trust_score(
-                seller.is_aadhaar_verified,
-                seller.total_deals,
-                seller.avg_rating,
-                seller.rating_count,
-                True,
-            )
+            refresh_user_trust_scores(seller, seller_value_inr=accepted_qty * lot.agreed_price_per_kg)
         if buyer:
             buyer.total_bought_kg = round(buyer.total_bought_kg + accepted_qty, 3)
             buyer.total_deals += 1
+            refresh_user_trust_scores(buyer, buyer_value_inr=accepted_qty * lot.agreed_price_per_kg)
 
 
 # ------------------ FARMER & BUYER LOT WORKFLOW ------------------
@@ -114,6 +118,279 @@ def list_my_farmer_lots(
         .all()
     )
     return [serialize_lot(l) for l in lots]
+
+
+@router.get("/api/lots/buyer/my")
+def list_buyer_pool_lots_and_settlements(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Buyer Pool Offer & Lot Settlement hub: seller-wise lots, platform deposit status, loading confirmation & shortfall actions."""
+    pools = (
+        db.query(PoolOrder)
+        .filter(PoolOrder.buyer_id == current_user.id)
+        .order_by(PoolOrder.created_at.desc())
+        .all()
+    )
+    items = []
+    for pool in pools:
+        lots = (
+            db.query(FarmerLot)
+            .options(
+                joinedload(FarmerLot.farmer),
+                joinedload(FarmerLot.buyer),
+                joinedload(FarmerLot.dispute),
+                joinedload(FarmerLot.settlement),
+            )
+            .filter(FarmerLot.pool_order_id == pool.id)
+            .order_by(FarmerLot.created_at.asc())
+            .all()
+        )
+        if not lots:
+            continue
+        pay_tx = (
+            db.query(PaymentTransaction)
+            .filter(PaymentTransaction.pool_order_id == pool.id)
+            .order_by(PaymentTransaction.created_at.desc())
+            .first()
+        )
+        lot_rows = []
+        for l in lots:
+            agreed_amt = round(l.agreed_qty_kg * l.agreed_price_per_kg, 2)
+            loaded_kg = round(l.accepted_qty_kg or 0.0, 3)
+            shortfall_kg = round(max(0.0, l.agreed_qty_kg - loaded_kg), 3) if l.buyer_acknowledged else 0.0
+            leftover_amt = round(shortfall_kg * l.agreed_price_per_kg, 2) if shortfall_kg > 0 else 0.0
+            serialized = serialize_lot(l).model_dump()
+            serialized["agreed_amount"] = agreed_amt
+            serialized["loaded_qty_kg"] = loaded_kg
+            serialized["shortfall_kg"] = shortfall_kg
+            serialized["leftover_amount"] = leftover_amt
+            serialized["aadhaar_payout_mode"] = "Aadhaar-Seeded SANDBOX Demo"
+            lot_rows.append(serialized)
+
+        items.append(
+            {
+                "pool_order_id": pool.id,
+                "crop_name": pool.crop_name,
+                "pool_status": pool.status,
+                "required_qty_kg": pool.required_qty_kg,
+                "total_estimated_landed_cost": pool.total_estimated_landed_cost,
+                "payment_deposited": bool(pay_tx and pay_tx.status == "captured"),
+                "payment": PaymentTransactionOut.model_validate(pay_tx).model_dump() if pay_tx else None,
+                "lots": lot_rows,
+            }
+        )
+    return {"items": items, "is_sandbox": True}
+
+
+@router.post("/api/lots/{lot_id}/buyer-confirm-loading")
+def buyer_confirm_loaded_and_settle_farmer(
+    lot_id: str,
+    payload: BuyerLoadingConfirmRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Buyer confirms loaded qty -> immediately settles loaded amount to seller via Sandbox Aadhaar-seeded payout."""
+    lot = (
+        db.query(FarmerLot)
+        .options(
+            joinedload(FarmerLot.farmer),
+            joinedload(FarmerLot.buyer),
+            joinedload(FarmerLot.dispute),
+            joinedload(FarmerLot.settlement),
+        )
+        .filter(FarmerLot.id == lot_id)
+        .first()
+    )
+    if not lot:
+        raise HTTPException(status_code=404, detail="Lot not found")
+    if lot.buyer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the buyer can confirm lot loading")
+    if lot.settlement_status == "settled" and lot.settlement and lot.settlement.status == "paid":
+        raise HTTPException(status_code=400, detail="This lot is already loaded and paid to seller")
+
+    pay_tx = (
+        db.query(PaymentTransaction)
+        .filter(
+            PaymentTransaction.pool_order_id == lot.pool_order_id,
+            PaymentTransaction.status == "captured",
+        )
+        .first()
+    )
+    if not pay_tx:
+        raise HTTPException(
+            status_code=400,
+            detail="कृपया पहले प्लेटफ़ॉर्म में पूरा भुगतान (SANDBOX) जमा करें, तभी लोडिंग पर विक्रेता को पैसा जाएगा।",
+        )
+
+    if payload.loaded_qty_kg > lot.agreed_qty_kg:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Loaded quantity ({payload.loaded_qty_kg:g} kg) cannot exceed agreed quantity ({lot.agreed_qty_kg:g} kg).",
+        )
+
+    loaded_kg = round(payload.loaded_qty_kg, 3)
+    shortfall_kg = round(max(0.0, lot.agreed_qty_kg - loaded_kg), 3)
+    now = datetime.now(timezone.utc)
+
+    lot.delivered_qty_kg = loaded_kg
+    lot.accepted_qty_kg = loaded_kg
+    lot.rejected_qty_kg = shortfall_kg
+    lot.buyer_acknowledged = True
+    lot.delivery_status = "delivered"
+    lot.delivered_at = now
+    lot.quality_status = "accepted" if shortfall_kg <= 0 else "partially_accepted"
+    lot.inspection_notes = payload.notes or f"Loaded {loaded_kg:g} kg confirmed by buyer"
+    lot.updated_at = now
+
+    _consume_lot_listing_stock(lot, loaded_kg, db)
+    settlement = sync_lot_settlement_record(lot, db)
+    db.flush()
+
+    idem_key = f"aadhaar_load_{lot.id}"
+    execute_idempotent_farmer_payout(settlement, lot, idem_key, db)
+    if settlement.payout_reference and not str(settlement.payout_reference).startswith("AADHAAR"):
+        settlement.payout_reference = f"AADHAAR-SBX-{settlement.payout_reference}"
+
+    pool = db.query(PoolOrder).filter(PoolOrder.id == lot.pool_order_id).first()
+    if pool:
+        _sync_master_pool_status(pool, db)
+        log_pool_activity(
+            db,
+            pool.id,
+            "loading_confirmed_aadhaar_payout",
+            (
+                f"Buyer confirmed {loaded_kg:g} kg loaded for {lot.farmer.name if lot.farmer else lot.farmer_id}; "
+                f"₹{settlement.net_payable_amount:g} sent via Aadhaar-Seeded SANDBOX Payout ({settlement.payout_reference})."
+            ),
+            audience="both",
+        )
+
+    db.add(
+        AuditLog(
+            actor_id=current_user.id,
+            actor_role=current_user.role,
+            action="buyer_loading_confirmed_aadhaar_payout_sandbox",
+            entity_type="farmer_lot",
+            entity_id=lot.id,
+            details_json=json.dumps(
+                {
+                    "loaded_qty_kg": loaded_kg,
+                    "shortfall_kg": shortfall_kg,
+                    "net_paid_to_farmer": settlement.net_payable_amount,
+                    "payout_reference": settlement.payout_reference,
+                    "is_simulated": True,
+                }
+            ),
+        )
+    )
+    db.commit()
+    db.refresh(lot)
+    res = serialize_lot(lot).model_dump()
+    res["shortfall_kg"] = shortfall_kg
+    res["leftover_amount"] = round(shortfall_kg * lot.agreed_price_per_kg, 2)
+    return res
+
+
+@router.post("/api/lots/{lot_id}/shortfall-action")
+def handle_buyer_loading_shortfall(
+    lot_id: str,
+    payload: BuyerShortfallActionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """When loaded qty < agreed qty, Buyer can look for nearby replacement sellers OR refund remaining balance."""
+    lot = (
+        db.query(FarmerLot)
+        .options(joinedload(FarmerLot.farmer), joinedload(FarmerLot.settlement), joinedload(FarmerLot.dispute))
+        .filter(FarmerLot.id == lot_id)
+        .first()
+    )
+    if not lot:
+        raise HTTPException(status_code=404, detail="Lot not found")
+    if lot.buyer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the buyer can trigger shortfall resolution")
+
+    shortfall_kg = round(max(0.0, lot.agreed_qty_kg - (lot.accepted_qty_kg or 0.0)), 3)
+    if shortfall_kg <= 0:
+        raise HTTPException(status_code=400, detail="No leftover shortfall on this lot")
+
+    pool = db.query(PoolOrder).filter(PoolOrder.id == lot.pool_order_id).first()
+    leftover_amount = round(shortfall_kg * lot.agreed_price_per_kg, 2)
+
+    if payload.action == "find_nearby_seller":
+        sent_count = 0
+        if pool:
+            sent_count = trigger_automatic_replacement(
+                pool,
+                db,
+                shortfall_kg=shortfall_kg,
+                failed_offer=None,
+                allow_when_confirmed=True,
+            )
+            log_pool_activity(
+                db,
+                pool.id,
+                "buyer_shortfall_nearby_search",
+                f"Buyer searched nearby sellers for leftover {shortfall_kg:g} kg; sent {sent_count} new offer(s).",
+                audience="buyer",
+            )
+        lot.rejection_reason = f"NEARBY_REPLACEMENT_SENT ({sent_count} offer(s) for {shortfall_kg:g} kg)"
+        db.commit()
+        return {
+            "action": "find_nearby_seller",
+            "shortfall_kg": shortfall_kg,
+            "replacement_offers_sent": sent_count,
+            "message": (
+                f"नज़दीकी विक्रेताओं को बचे हुए {shortfall_kg:g} kg के लिए {sent_count} ऑफ़र भेजे गए।"
+                if sent_count > 0
+                else "अभी नज़दीकी अतिरिक्त स्टॉक उपलब्ध नहीं है; आप रिफंड विकल्प चुन सकते हैं।"
+            ),
+        }
+
+    pay_tx = (
+        db.query(PaymentTransaction)
+        .filter(
+            PaymentTransaction.pool_order_id == lot.pool_order_id,
+            PaymentTransaction.status == "captured",
+        )
+        .first()
+    )
+    if not pay_tx:
+        raise HTTPException(status_code=400, detail="No captured sandbox payment found to refund")
+
+    pay_tx.refunded_amount = round(
+        min(pay_tx.total_payable_amount, (pay_tx.refunded_amount or 0.0) + leftover_amount),
+        2,
+    )
+    lot.rejection_reason = f"SANDBOX_REFUND: ₹{leftover_amount:g} refunded to buyer"
+    if pool:
+        log_pool_activity(
+            db,
+            pool.id,
+            "buyer_shortfall_refunded",
+            f"SANDBOX Refund: ₹{leftover_amount:g} refunded to buyer for unloaded {shortfall_kg:g} kg.",
+            audience="buyer",
+        )
+    db.add(
+        AuditLog(
+            actor_id=current_user.id,
+            actor_role=current_user.role,
+            action="buyer_shortfall_refund_sandbox",
+            entity_type="farmer_lot",
+            entity_id=lot.id,
+            details_json=json.dumps({"shortfall_kg": shortfall_kg, "refunded_inr": leftover_amount, "is_simulated": True}),
+        )
+    )
+    db.commit()
+    return {
+        "action": "refund_remaining",
+        "shortfall_kg": shortfall_kg,
+        "refunded_amount": leftover_amount,
+        "total_refunded_on_pool": pay_tx.refunded_amount,
+        "is_simulated": True,
+        "message": f"बची हुई राशि ₹{leftover_amount:g} खरीदार को SANDBOX मोड में रिफंड कर दी गई।",
+    }
 
 
 @router.get("/api/lots/{lot_id}", response_model=FarmerLotOut)

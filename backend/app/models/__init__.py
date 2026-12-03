@@ -1,4 +1,4 @@
-from app.models.listing import Listing, MandiPrice
+from app.models.listing import Listing, ListingReport, MandiPrice
 from app.models.pooling import (
     AuditLog,
     FarmerLot,
@@ -8,8 +8,9 @@ from app.models.pooling import (
     PoolActivityLog,
     PoolOffer,
     PoolOrder,
+    StockReservation,
 )
-from app.models.trade import Chat, Deal, Logistics, Message, Rating
+from app.models.trade import Chat, Deal, DealEvent, DealVersion, Logistics, Message, Rating, Vehicle, VehicleBooking
 from app.models.user import OtpCode, User, UserKycPrivate
 
 __all__ = [
@@ -17,10 +18,15 @@ __all__ = [
     "UserKycPrivate",
     "OtpCode",
     "Listing",
+    "ListingReport",
     "MandiPrice",
     "Chat",
     "Message",
     "Deal",
+    "DealVersion",
+    "DealEvent",
+    "Vehicle",
+    "VehicleBooking",
     "Logistics",
     "Rating",
     "PoolOrder",
@@ -31,4 +37,5 @@ __all__ = [
     "FarmerSettlement",
     "PoolActivityLog",
     "AuditLog",
+    "StockReservation",
 ]

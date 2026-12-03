@@ -8,11 +8,12 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
 from app.deps import build_listing_out, get_current_user
-from app.models.listing import Listing
+from app.models.listing import Listing, ListingReport
 from app.models.user import User
-from app.schemas.listing import ListingCreateRequest, ListingListResponse, ListingOut
+from app.schemas.listing import ListingCreateRequest, ListingListResponse, ListingOut, ListingReportOut, ListingReportRequest
 from app.services.ai_advisor import expand_crop_search_terms, resolve_mandi_reference
 from app.services.crop_visuals import resolve_default_crop_photo
+from app.services.listing_guard import compute_media_sha256, enforce_fake_listing_guards
 from app.services.pricing_units import price_to_per_kg, to_kg
 from app.services.storage import save_public_media
 
@@ -53,6 +54,9 @@ def list_listings(
     lat: Optional[float] = Query(default=None),
     lng: Optional[float] = Query(default=None),
     availability: str = Query(default="all"),
+    min_verification: str = Query(default="all"),
+    district: Optional[str] = Query(default=None),
+    sort_by: str = Query(default="recent"),
     status_filter: str = Query(default="active", alias="status"),
     db: Session = Depends(get_db),
 ):
@@ -71,6 +75,15 @@ def list_listings(
 
     if category and category != "all":
         query = query.filter(Listing.category == category.strip().lower())
+
+    if district and district.strip():
+        d_clean = district.strip()
+        query = query.filter(Listing.seller.has(User.district.ilike(f"%{d_clean}%")))
+
+    if min_verification == "verified":
+        query = query.filter(Listing.seller.has(User.is_aadhaar_verified.is_(True)))
+    elif min_verification == "business_fpo":
+        query = query.filter(Listing.seller.has(User.verification_tier == "business_fpo"))
 
     if q and q.strip():
         terms = expand_crop_search_terms(q)
@@ -91,7 +104,11 @@ def list_listings(
     if availability in {"available_now", "upcoming"}:
         items = [x for x in items if x.availability_status == availability]
 
-    if lat is not None and lng is not None:
+    if sort_by == "landed":
+        items.sort(key=lambda x: (x.landed_est_per_quintal or 999999.0))
+    elif sort_by == "trust":
+        items.sort(key=lambda x: -(x.seller.seller_trust_score or x.seller.trust_score or 50))
+    elif lat is not None and lng is not None:
         items.sort(key=lambda x: (x.distance_km is None, x.distance_km or 999999.0))
 
     return ListingListResponse(items=items)
@@ -132,6 +149,9 @@ async def create_listing(
             "unit": form.get("unit") or "kg",
             "price": _parse_required_float(form.get("price"), "price"),
             "price_unit": form.get("price_unit") or "kg",
+            "min_price": _parse_required_float(form.get("min_price"), "min_price") if form.get("min_price") else None,
+            "photo_geo_lat": _parse_required_float(form.get("photo_geo_lat"), "photo_geo_lat") if form.get("photo_geo_lat") else None,
+            "photo_geo_lng": _parse_required_float(form.get("photo_geo_lng"), "photo_geo_lng") if form.get("photo_geo_lng") else None,
             "min_order": _parse_required_float(form.get("min_order") or 10.0, "min_order"),
             "min_order_unit": form.get("min_order_unit") or "kg",
             "harvest_date": form.get("harvest_date") or None,
@@ -146,17 +166,35 @@ async def create_listing(
 
     quantity_kg = to_kg(payload.quantity, payload.unit)
     price_per_kg = price_to_per_kg(payload.price, payload.price_unit)
+    min_price_per_kg = (
+        price_to_per_kg(payload.min_price, payload.price_unit)
+        if payload.min_price is not None
+        else None
+    )
     min_order_kg = to_kg(payload.min_order, payload.min_order_unit)
 
     if min_order_kg > quantity_kg:
         raise HTTPException(status_code=400, detail="min_order cannot exceed total available quantity")
+    if min_price_per_kg is not None and min_price_per_kg > price_per_kg:
+        raise HTTPException(status_code=400, detail="min_price cannot exceed listed price")
 
     if not photo_urls:
         photo_urls = [resolve_default_crop_photo(payload.crop_name, payload.category)]
 
+    primary_hash = compute_media_sha256(photo_urls[0])
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     avail_date = (payload.available_from or payload.harvest_date or today_str).strip()
     _, mandi_ref, _ = resolve_mandi_reference(payload.crop_name, db=db)
+
+    enforce_fake_listing_guards(
+        db=db,
+        seller=current_user,
+        quantity_kg=quantity_kg,
+        price_per_kg=price_per_kg,
+        mandi_ref_price_per_kg=mandi_ref,
+        primary_photo_hash=primary_hash,
+        listing_type=payload.listing_type,
+    )
 
     listing = Listing(
         seller_id=current_user.id,
@@ -167,11 +205,17 @@ async def create_listing(
         quantity_kg=quantity_kg,
         display_unit=payload.unit,
         price_per_kg=price_per_kg,
+        min_price_per_kg=min_price_per_kg,
         min_order_kg=min_order_kg,
         mandi_ref_price_per_kg=mandi_ref,
         harvest_date=payload.harvest_date or avail_date,
         available_from=avail_date,
+        district=current_user.district,
+        state=current_user.state,
         photos_json=json.dumps(photo_urls),
+        primary_photo_hash=primary_hash,
+        photo_geo_lat=payload.photo_geo_lat if payload.photo_geo_lat is not None else current_user.latitude,
+        photo_geo_lng=payload.photo_geo_lng if payload.photo_geo_lng is not None else current_user.longitude,
         description=payload.description,
         status="active",
     )
@@ -180,6 +224,45 @@ async def create_listing(
     db.refresh(listing)
 
     return build_listing_out(listing)
+
+
+@router.post("/{listing_id}/report", response_model=ListingReportOut, status_code=status.HTTP_201_CREATED)
+def report_listing(
+    listing_id: str,
+    payload: ListingReportRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Report a suspicious or fake listing for immediate admin moderation."""
+    listing = db.query(Listing).filter(Listing.id == listing_id).first()
+    if not listing:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if listing.seller_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot report your own listing")
+
+    existing = (
+        db.query(ListingReport)
+        .filter(
+            ListingReport.listing_id == listing_id,
+            ListingReport.reporter_id == current_user.id,
+            ListingReport.status == "open",
+        )
+        .first()
+    )
+    if existing:
+        return ListingReportOut.model_validate(existing)
+
+    rep = ListingReport(
+        listing_id=listing.id,
+        reporter_id=current_user.id,
+        reason=payload.reason.strip(),
+        status="open",
+    )
+    listing.report_count = int(getattr(listing, "report_count", 0) or 0) + 1
+    db.add(rep)
+    db.commit()
+    db.refresh(rep)
+    return ListingReportOut.model_validate(rep)
 
 
 @router.get("/{listing_id}", response_model=ListingOut)

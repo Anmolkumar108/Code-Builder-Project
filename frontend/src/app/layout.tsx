@@ -35,7 +35,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="hi">
       <body className="min-h-screen bg-[#f6f9f4] text-gray-900 antialiased">
         <LanguageProvider>
           <AppNavbar />

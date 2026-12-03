@@ -31,11 +31,14 @@ class PoolOrder(Base):
 
     strategy = Column(String(24), nullable=False, default="lowest_cost")
     negotiation_enabled = Column(Boolean, nullable=False, default=True)
+    lead_aggregator_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
 
     secured_qty_kg = Column(Float, nullable=False, default=0.0)
     weighted_avg_price_per_kg = Column(Float, nullable=False, default=0.0)
     estimated_transport_cost = Column(Float, nullable=False, default=0.0)
     handling_charges = Column(Float, nullable=False, default=0.0)
+    estimated_spoilage_loss = Column(Float, nullable=False, default=0.0)
+    split_penalty_amount = Column(Float, nullable=False, default=0.0)
     platform_fee = Column(Float, nullable=False, default=0.0)
     total_estimated_landed_cost = Column(Float, nullable=False, default=0.0)
 
@@ -47,6 +50,7 @@ class PoolOrder(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     buyer = relationship("User", foreign_keys=[buyer_id])
+    lead_aggregator = relationship("User", foreign_keys=[lead_aggregator_id])
     offers = relationship("PoolOffer", back_populates="pool_order", cascade="all, delete-orphan")
     lots = relationship("FarmerLot", back_populates="pool_order", cascade="all, delete-orphan")
     activities = relationship("PoolActivityLog", back_populates="pool_order", cascade="all, delete-orphan")
@@ -242,3 +246,20 @@ class AuditLog(Base):
     entity_id = Column(String(64), nullable=False, index=True)
     details_json = Column(Text, nullable=False, default="{}")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class StockReservation(Base):
+    """Explicit stock reservation & commitment ledger with 12-24h TTL support."""
+
+    __tablename__ = "stock_reservations"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    listing_id = Column(String(36), ForeignKey("listings.id", ondelete="CASCADE"), nullable=False, index=True)
+    pool_order_id = Column(String(36), ForeignKey("pool_orders.id", ondelete="CASCADE"), nullable=True, index=True)
+    pool_offer_id = Column(String(36), ForeignKey("pool_offers.id", ondelete="CASCADE"), nullable=True, index=True)
+    deal_id = Column(String(36), ForeignKey("deals.id", ondelete="CASCADE"), nullable=True, index=True)
+    qty_kg = Column(Float, nullable=False)
+    status = Column(String(24), nullable=False, default="reserved", index=True)  # reserved | committed | released | expired
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)

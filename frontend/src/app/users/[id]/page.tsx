@@ -13,7 +13,14 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { useT } from "@/i18n/LanguageContext";
-import { fetchUserPublicProfile, resolveMediaUrl } from "@/lib/api";
+import {
+  clearAuthSession,
+  deleteMyAccountDpdp,
+  fetchUserPublicProfile,
+  getStoredUser,
+  resolveMediaUrl,
+  uploadBusinessProof,
+} from "@/lib/api";
 import { formatWeightBoth } from "@/lib/units";
 import type { UserPublicProfileResponse } from "@/lib/types";
 import { ReadAloudButton } from "@/components/ReadAloudButton";
@@ -24,6 +31,8 @@ export default function UserPublicProfilePage() {
   const [profile, setProfile] = useState<UserPublicProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [dpdpMsg, setDpdpMsg] = useState<string | null>(null);
+  const isOwner = Boolean(typeof window !== "undefined" && getStoredUser()?.id === id);
 
   useEffect(() => {
     if (!id) return;
@@ -97,8 +106,14 @@ export default function UserPublicProfilePage() {
                     {t("notVerified")} ⚠️
                   </span>
                 )}
+                <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-900">
+                  सत्यापन स्तर: {user.verification_tier || (user.is_aadhaar_verified ? "photo_kyc" : "phone")}
+                </span>
                 <span className="rounded-full bg-kisan-50 px-3 py-1 text-xs font-bold text-kisan-900">
-                  {t("trustScore")}: {user.trust_score}/100
+                  व्यवहार विक्रेता T-Score: {user.seller_trust_score ?? user.trust_score}/100
+                </span>
+                <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-900">
+                  खरीदार T-Score: {user.buyer_trust_score ?? user.trust_score}/100
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">
                   <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
@@ -119,6 +134,51 @@ export default function UserPublicProfilePage() {
           <Lock className="h-4 w-4 shrink-0 text-kisan-700" />
           <span>{t("privacyNoticePublic")}</span>
         </div>
+
+        {dpdpMsg && (
+          <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-xs font-bold text-emerald-800">
+            {dpdpMsg}
+          </div>
+        )}
+
+        {isOwner && (
+          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-gray-200 bg-gray-50 p-3 text-xs">
+            <label className="cursor-pointer rounded-xl bg-kisan-700 px-3 py-2 font-bold text-white hover:bg-kisan-800">
+              <span>📄 व्यवसाय / FPO प्रमाण अपलोड करें</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  try {
+                    const r = await uploadBusinessProof(f);
+                    setDpdpMsg(`✅ सत्यापन स्तर अपग्रेड: ${r.verification_tier} (T-Score ${r.trust_score})`);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Upload failed");
+                  }
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm("क्या आप DPDP के तहत अपना खाता और निजी KYC डेटा हटाना चाहते हैं?")) return;
+                try {
+                  await deleteMyAccountDpdp();
+                  clearAuthSession();
+                  setDpdpMsg("आपका निजी KYC डेटा DPDP नियम के तहत हटा दिया गया है।");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Delete failed");
+                }
+              }}
+              className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 font-bold text-red-700 hover:bg-red-100"
+            >
+              🗑️ खाता हटाएँ (DPDP Act)
+            </button>
+          </div>
+        )}
 
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div className="rounded-2xl bg-kisan-50 p-3">

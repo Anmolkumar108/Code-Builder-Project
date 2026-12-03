@@ -237,7 +237,7 @@ export default function PoolOrderDetailPage() {
         >
           <ArrowLeft className="h-4 w-4" /> {t("backToSmartPool")}
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleCheckTimeouts}
@@ -247,6 +247,12 @@ export default function PoolOrderDetailPage() {
             <Clock className="h-3.5 w-3.5" />
             {busyAction === "timeouts" ? t("checkingWord") : t("sweepTimeoutsBtn")}
           </button>
+          <Link
+            href="/farmer/pools?tab=buyer_lots"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-kisan-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-kisan-800"
+          >
+            ➡️ लॉट सेटलमेंट व लोडिंग डैशबोर्ड
+          </Link>
           <button
             type="button"
             onClick={loadPool}
@@ -278,6 +284,11 @@ export default function PoolOrderDetailPage() {
               {pool.delivery_district}, {pool.delivery_state}) {t("byWord")}{" "}
               <strong>{pool.required_delivery_date}</strong>
             </p>
+            {(pool as { lead_aggregator_name?: string | null }).lead_aggregator_name && (
+              <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-teal-50 px-3 py-0.5 text-xs font-extrabold text-teal-800">
+                🏢 लीड एग्रीगेटर (FPO/एजेंट): {(pool as { lead_aggregator_name?: string }).lead_aggregator_name}
+              </p>
+            )}
           </div>
           <div className="rounded-2xl bg-kisan-50 px-4 py-3 text-right">
             <p className="text-[11px] font-bold uppercase text-kisan-700">{t("totalEstLandedCost")}</p>
@@ -285,7 +296,8 @@ export default function PoolOrderDetailPage() {
               ₹{pool.total_estimated_landed_cost.toLocaleString("en-IN")}
             </p>
             <p className="text-[11px] text-gray-600">
-              {t("weightedAvgLabel")}: ₹{pool.weighted_avg_price_per_kg}{t("perKg")}
+              {t("weightedAvgLabel")}: ₹{pool.weighted_avg_price_per_kg}{t("perKg")} (₹
+              {Math.round(pool.weighted_avg_price_per_kg * 100)}/क्विंटल)
             </p>
           </div>
         </div>

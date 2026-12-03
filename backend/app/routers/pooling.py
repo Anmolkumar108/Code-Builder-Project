@@ -35,6 +35,7 @@ from app.schemas.pooling import (
 )
 from app.services.ai_advisor import resolve_mandi_reference
 from app.services.pool_lifecycle import (
+    commit_reserved_stock,
     log_pool_activity,
     recalculate_pool_totals,
     release_offer_reservation,
@@ -178,6 +179,7 @@ def build_pool_detail_out(pool: PoolOrder, db: Session, include_combinations: bo
     active_offers = [o for o in offers if o.status in {"accepted", "partial_accepted"}]
     participating_farmers = len({o.farmer_id for o in active_offers}) or len({l.farmer_id for l in lots})
     remaining = max(0.0, round(pool.required_qty_kg - pool.secured_qty_kg, 3))
+    lead_agg_name = pool.lead_aggregator.name if getattr(pool, "lead_aggregator", None) else None
 
     return PoolOrderDetailOut(
         id=pool.id,
@@ -198,12 +200,16 @@ def build_pool_detail_out(pool: PoolOrder, db: Session, include_combinations: bo
         specifications=pool.specifications,
         strategy=pool.strategy,
         negotiation_enabled=pool.negotiation_enabled,
+        lead_aggregator_id=getattr(pool, "lead_aggregator_id", None),
+        lead_aggregator_name=lead_agg_name,
         secured_qty_kg=pool.secured_qty_kg,
         remaining_qty_kg=remaining,
         participating_farmers_count=participating_farmers,
         weighted_avg_price_per_kg=pool.weighted_avg_price_per_kg,
         estimated_transport_cost=pool.estimated_transport_cost,
         handling_charges=pool.handling_charges,
+        estimated_spoilage_loss=float(getattr(pool, "estimated_spoilage_loss", 0.0) or 0.0),
+        split_penalty_amount=float(getattr(pool, "split_penalty_amount", 0.0) or 0.0),
         platform_fee=pool.platform_fee,
         total_estimated_landed_cost=pool.total_estimated_landed_cost,
         status=pool.status,
@@ -230,6 +236,20 @@ def create_pool_order(
     max_price_kg = normalize_price_to_per_kg(payload.max_price, payload.price_unit)
     cat, _, _ = resolve_mandi_reference(payload.crop_name, db=db)
 
+    lead_agg_id = payload.lead_aggregator_id
+    if not lead_agg_id:
+        local_fpo = (
+            db.query(User)
+            .filter(
+                User.is_active.is_(True),
+                User.role.in_(["fpo", "trader"]),
+            )
+            .order_by(User.trust_score.desc())
+            .first()
+        )
+        if local_fpo:
+            lead_agg_id = local_fpo.id
+
     now = datetime.now(timezone.utc)
     pool = PoolOrder(
         buyer_id=current_user.id,
@@ -251,6 +271,7 @@ def create_pool_order(
         specifications=payload.specifications.strip() if payload.specifications else None,
         strategy=payload.strategy,
         negotiation_enabled=payload.negotiation_enabled,
+        lead_aggregator_id=lead_agg_id,
         status="matching",
         expires_at=now + timedelta(hours=24),
     )
@@ -580,7 +601,13 @@ def respond_to_pool_offer(
         return _serialize_offer(offer)
 
     if payload.action == "accept":
-        reserve_listing_stock_or_raise(listing, offer.requested_qty_kg)
+        reserve_listing_stock_or_raise(
+            listing,
+            offer.requested_qty_kg,
+            db=db,
+            pool_order_id=pool.id,
+            pool_offer_id=offer.id,
+        )
         offer.accepted_qty_kg = offer.requested_qty_kg
         offer.status = "accepted"
         offer.farmer_note = payload.note
@@ -611,7 +638,13 @@ def respond_to_pool_offer(
                 status_code=400,
                 detail="accepted_qty_kg must be greater than 0 and less than requested_qty_kg for partial acceptance",
             )
-        reserve_listing_stock_or_raise(listing, qty)
+        reserve_listing_stock_or_raise(
+            listing,
+            qty,
+            db=db,
+            pool_order_id=pool.id,
+            pool_offer_id=offer.id,
+        )
         offer.accepted_qty_kg = round(qty, 3)
         offer.status = "partial_accepted"
         offer.farmer_note = payload.note
@@ -634,7 +667,13 @@ def respond_to_pool_offer(
         qty = payload.accepted_qty_kg or offer.requested_qty_kg
         if qty > offer.requested_qty_kg:
             raise HTTPException(status_code=400, detail="accepted_qty_kg cannot exceed requested_qty_kg")
-        reserve_listing_stock_or_raise(listing, qty)
+        reserve_listing_stock_or_raise(
+            listing,
+            qty,
+            db=db,
+            pool_order_id=pool.id,
+            pool_offer_id=offer.id,
+        )
         offer.accepted_qty_kg = round(qty, 3)
         offer.farmer_counter_price_per_kg = round(counter_price, 2)
         offer.status = "partial_accepted" if qty < offer.requested_qty_kg else "accepted"
@@ -820,6 +859,8 @@ def confirm_pooled_order(
         po.status = "cancelled"
 
     for off in offers:
+        if off.listing:
+            commit_reserved_stock(off.listing, off.accepted_qty_kg, db=db, pool_offer_id=off.id)
         agreed_price = off.farmer_counter_price_per_kg or off.offered_price_per_kg
         lot = FarmerLot(
             pool_order_id=pool.id,

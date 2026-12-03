@@ -2,13 +2,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Set
 
 from fastapi import HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy import update
+from sqlalchemy.orm import Session, object_session
 
 from app.models.listing import Listing
-from app.models.pooling import PoolActivityLog, PoolOffer, PoolOrder
+from app.models.pooling import PoolActivityLog, PoolOffer, PoolOrder, StockReservation
 from app.services.pool_matcher import (
     _estimate_farmer_transport_cost,
     compute_pool_combinations,
+    estimate_spoilage_loss,
     get_available_qty_kg,
 )
 
@@ -36,16 +38,25 @@ def log_pool_activity(
     )
 
 
-def release_offer_reservation(offer: PoolOffer, db: Session) -> None:
-    """Release temporary stock reservation held by an offer."""
-    if offer.accepted_qty_kg <= 0:
-        return
-    listing = db.query(Listing).filter(Listing.id == offer.listing_id).first()
-    if listing:
-        listing.reserved_qty_kg = max(
-            0.0, round((listing.reserved_qty_kg or 0.0) - offer.accepted_qty_kg, 3)
-        )
-    offer.accepted_qty_kg = 0.0
+def release_offer_reservation(
+    offer: PoolOffer,
+    db: Session,
+    new_status: Optional[str] = None,
+) -> None:
+    """Release temporary stock reservation held by an offer and sync StockReservation ledger."""
+    if offer.accepted_qty_kg > 0:
+        listing = db.query(Listing).filter(Listing.id == offer.listing_id).first()
+        if listing:
+            listing.reserved_qty_kg = max(
+                0.0, round((listing.reserved_qty_kg or 0.0) - offer.accepted_qty_kg, 3)
+            )
+        offer.accepted_qty_kg = 0.0
+    db.query(StockReservation).filter(
+        StockReservation.pool_offer_id == offer.id,
+        StockReservation.status == "reserved",
+    ).update({"status": "released", "updated_at": datetime.now(timezone.utc)})
+    if new_status:
+        offer.status = new_status
 
 
 def recalculate_pool_totals(pool: PoolOrder, db: Session) -> None:
@@ -68,14 +79,30 @@ def recalculate_pool_totals(pool: PoolOrder, db: Session) -> None:
         for o in accepted_offers
     )
     handling = round(secured * 0.5, 2) if secured > 0 else 0.0
+    spoilage = round(
+        sum(
+            estimate_spoilage_loss(
+                o.accepted_qty_kg * (o.farmer_counter_price_per_kg or o.offered_price_per_kg),
+                pool.category,
+                o.distance_km or 15.0,
+            )
+            for o in accepted_offers
+        ),
+        2,
+    )
+    split_penalty = round(max(0, len(accepted_offers) - 1) * 45.0, 2) if secured > 0 else 0.0
     platform_fee = round(produce_sum * 0.015, 2) if secured > 0 else 0.0
 
     pool.secured_qty_kg = secured
     pool.weighted_avg_price_per_kg = round(produce_sum / secured, 2) if secured > 0 else 0.0
     pool.estimated_transport_cost = round(transport_sum, 2)
     pool.handling_charges = handling
+    pool.estimated_spoilage_loss = spoilage
+    pool.split_penalty_amount = split_penalty
     pool.platform_fee = platform_fee
-    pool.total_estimated_landed_cost = round(produce_sum + transport_sum + handling + platform_fee, 2)
+    pool.total_estimated_landed_cost = round(
+        produce_sum + transport_sum + handling + spoilage + platform_fee + split_penalty, 2
+    )
     pool.updated_at = datetime.now(timezone.utc)
 
     if pool.status in {"confirmed", "payment_authorized", "in_fulfilment", "partially_completed", "completed", "cancelled", "expired"}:
@@ -108,10 +135,14 @@ def trigger_automatic_replacement(
     db: Session,
     shortfall_kg: float,
     failed_offer: Optional[PoolOffer] = None,
-    timeout_minutes: int = 60,
+    timeout_minutes: int = 720,
+    allow_when_confirmed: bool = False,
 ) -> int:
     """Automatically search and send replacement consent offers for remaining unfulfilled kg."""
-    if shortfall_kg <= 0 or pool.status in {"confirmed", "payment_authorized", "in_fulfilment", "completed", "cancelled", "expired"}:
+    blocked_states = {"completed", "cancelled", "expired"}
+    if not allow_when_confirmed:
+        blocked_states.update({"confirmed", "payment_authorized", "in_fulfilment"})
+    if shortfall_kg <= 0 or pool.status in blocked_states:
         return 0
 
     db.flush()
@@ -263,11 +294,85 @@ def sweep_pool_timeouts(pool: PoolOrder, db: Session) -> None:
     db.commit()
 
 
-def reserve_listing_stock_or_raise(listing: Listing, qty_kg: float) -> None:
-    avail = get_available_qty_kg(listing)
-    if qty_kg > avail:
+def reserve_listing_stock_or_raise(
+    listing: Listing,
+    qty_kg: float,
+    db: Optional[Session] = None,
+    pool_order_id: Optional[str] = None,
+    pool_offer_id: Optional[str] = None,
+    deal_id: Optional[str] = None,
+    ttl_hours: int = 18,
+) -> None:
+    """Atomically reserve unallocated listing stock inside a single row-locked DB transaction."""
+    if qty_kg <= 0:
+        raise HTTPException(status_code=400, detail="Reservation quantity must be greater than 0")
+    session = db or object_session(listing)
+    if session is None:
+        avail = get_available_qty_kg(listing)
+        if qty_kg > avail:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient unreserved stock ({avail:g} kg available, requested {qty_kg:g} kg)",
+            )
+        listing.reserved_qty_kg = round((listing.reserved_qty_kg or 0.0) + qty_kg, 3)
+        return
+
+    # Lock listing row when running on row-lock dialects (PostgreSQL); SQLite serializes writes atomically via UPDATE
+    dialect_name = session.bind.dialect.name if session.bind is not None else "sqlite"
+    if dialect_name == "postgresql":
+        session.query(Listing).filter(Listing.id == listing.id).with_for_update().first()
+
+    stmt = (
+        update(Listing)
+        .where(
+            Listing.id == listing.id,
+            Listing.status == "active",
+            (Listing.quantity_kg - Listing.reserved_qty_kg - Listing.committed_qty_kg) >= qty_kg,
+        )
+        .values(reserved_qty_kg=Listing.reserved_qty_kg + qty_kg)
+    )
+    result = session.execute(stmt)
+    if result.rowcount != 1:
+        session.refresh(listing)
+        avail = get_available_qty_kg(listing)
         raise HTTPException(
             status_code=400,
             detail=f"Insufficient unreserved stock ({avail:g} kg available, requested {qty_kg:g} kg)",
         )
-    listing.reserved_qty_kg = round((listing.reserved_qty_kg or 0.0) + qty_kg, 3)
+    session.refresh(listing)
+
+    clamped_ttl = max(1, min(24, int(ttl_hours)))
+    session.add(
+        StockReservation(
+            listing_id=listing.id,
+            pool_order_id=pool_order_id,
+            pool_offer_id=pool_offer_id,
+            deal_id=deal_id,
+            qty_kg=round(qty_kg, 3),
+            status="reserved",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=clamped_ttl),
+        )
+    )
+
+
+def commit_reserved_stock(
+    listing: Listing,
+    qty_kg: float,
+    db: Session,
+    pool_offer_id: Optional[str] = None,
+    deal_id: Optional[str] = None,
+) -> None:
+    """Move confirmed quantity from reserved_qty_kg to committed_qty_kg inside one transaction."""
+    if qty_kg <= 0:
+        return
+    listing.reserved_qty_kg = max(0.0, round((listing.reserved_qty_kg or 0.0) - qty_kg, 3))
+    listing.committed_qty_kg = round((getattr(listing, "committed_qty_kg", 0.0) or 0.0) + qty_kg, 3)
+    q = db.query(StockReservation).filter(
+        StockReservation.listing_id == listing.id,
+        StockReservation.status == "reserved",
+    )
+    if pool_offer_id:
+        q = q.filter(StockReservation.pool_offer_id == pool_offer_id)
+    if deal_id:
+        q = q.filter(StockReservation.deal_id == deal_id)
+    q.update({"status": "committed", "updated_at": datetime.now(timezone.utc)})

@@ -9,6 +9,98 @@ from app.services.geo_logistics import compute_user_distance_km, haversine_km
 
 
 GRADE_RANK = {"B": 1, "A": 2, "Organic": 3}
+VERIFICATION_RANK = {"phone": 1, "photo_kyc": 2, "business_fpo": 3}
+SPOILAGE_BASE_RATE = {
+    "vegetables": 0.018,
+    "fruits": 0.022,
+    "grains": 0.004,
+    "pulses": 0.005,
+    "spices": 0.004,
+}
+
+
+def estimate_spoilage_loss(produce_cost: float, category: str, distance_km: float) -> float:
+    """Estimate transit shrinkage/spoilage cost based on crop perishability and distance."""
+    base = SPOILAGE_BASE_RATE.get(category or "vegetables", 0.012)
+    distance_factor = min(0.02, max(0.0, distance_km / 5000.0))
+    return round(produce_cost * (base + distance_factor), 2)
+
+
+def compute_landed_cost_components(
+    qty_kg: float,
+    unit_price_per_kg: float,
+    distance_km: float,
+    category: str,
+    farmer_count: int = 1,
+) -> Dict[str, float]:
+    """Compute transparent landed cost: produce + freight + handling + loss + platform fee + split penalty."""
+    produce_cost = round(qty_kg * unit_price_per_kg, 2)
+    transport_cost = _estimate_farmer_transport_cost(distance_km, qty_kg)
+    handling = round(qty_kg * 0.5, 2) if qty_kg > 0 else 0.0
+    spoilage = estimate_spoilage_loss(produce_cost, category, distance_km) if qty_kg > 0 else 0.0
+    platform_fee = round(produce_cost * 0.015, 2) if qty_kg > 0 else 0.0
+    split_penalty = round(max(0, farmer_count - 1) * 45.0, 2)
+    total = round(produce_cost + transport_cost + handling + spoilage + platform_fee + split_penalty, 2)
+    per_kg = round(total / qty_kg, 2) if qty_kg > 0 else 0.0
+    return {
+        "produce_cost": produce_cost,
+        "transport_cost": transport_cost,
+        "handling_charges": handling,
+        "estimated_spoilage_loss": spoilage,
+        "platform_fee": platform_fee,
+        "split_penalty_amount": split_penalty,
+        "total_landed_cost": total,
+        "landed_per_kg": per_kg,
+        "landed_per_quintal": round(per_kg * 100.0, 2),
+    }
+
+
+def compute_7factor_ranking_score(
+    *,
+    landed_per_kg: float,
+    max_price_per_kg: float,
+    quality_grade: str,
+    seller_trust_score: int,
+    is_available_now: bool,
+    available_qty_kg: float,
+    target_qty_kg: float,
+    distance_km: float,
+    max_distance_km: float,
+    verification_tier: str,
+    is_aadhaar_verified: bool,
+) -> Tuple[float, Dict[str, float]]:
+    """Compute 7-factor weighted ranking score: cost, quality, trust, time, capacity, preference, verification."""
+    ceiling = max(max_price_per_kg * 1.15, landed_per_kg, 1.0)
+    cost_score = max(0.0, min(100.0, (1.0 - (landed_per_kg / (ceiling * 1.25))) * 100.0))
+    quality_score = {"B": 65.0, "A": 88.0, "Organic": 100.0}.get(quality_grade, 75.0)
+    trust_val = float(seller_trust_score if seller_trust_score > 0 else 50)
+    time_score = 100.0 if is_available_now else 68.0
+    capacity_ratio = min(1.0, available_qty_kg / max(target_qty_kg, 1.0))
+    capacity_score = round(40.0 + capacity_ratio * 60.0, 1)
+    preference_score = max(0.0, min(100.0, (1.0 - (distance_km / max(max_distance_km, 1.0))) * 100.0))
+    eff_tier = "photo_kyc" if (is_aadhaar_verified and verification_tier == "phone") else verification_tier
+    verification_score = {"phone": 45.0, "photo_kyc": 85.0, "business_fpo": 100.0}.get(eff_tier, 45.0)
+
+    total = round(
+        cost_score * 0.28
+        + quality_score * 0.14
+        + trust_val * 0.18
+        + time_score * 0.12
+        + capacity_score * 0.10
+        + preference_score * 0.08
+        + verification_score * 0.10,
+        1,
+    )
+    breakdown = {
+        "cost": round(cost_score, 1),
+        "quality": round(quality_score, 1),
+        "trust": round(trust_val, 1),
+        "time": round(time_score, 1),
+        "capacity": round(capacity_score, 1),
+        "preference": round(preference_score, 1),
+        "verification": round(verification_score, 1),
+    }
+    return total, breakdown
 
 
 def normalize_weight_to_kg(quantity: float, unit: str) -> float:
@@ -29,7 +121,8 @@ def normalize_price_to_per_kg(price: float, unit: str) -> float:
 
 def get_available_qty_kg(listing: Listing) -> float:
     reserved = float(listing.reserved_qty_kg or 0.0)
-    return max(0.0, round(float(listing.quantity_kg) - reserved, 3))
+    committed = float(getattr(listing, "committed_qty_kg", 0.0) or 0.0)
+    return max(0.0, round(float(listing.quantity_kg) - reserved - committed, 3))
 
 
 def is_grade_compatible(listing_grade: str, required_grade: str) -> bool:
@@ -136,6 +229,8 @@ def _find_eligible_candidates(
 
         if lst.price_per_kg > max_price_per_kg:
             continue
+        if getattr(lst, "min_price_per_kg", None) and lst.min_price_per_kg > max_price_per_kg:
+            continue
 
         today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         eff_avail = (lst.available_from or lst.harvest_date or today_str)[:10]
@@ -201,6 +296,7 @@ def _build_combination_for_strategy(
     allocations: List[dict] = []
     total_produce_cost = 0.0
     total_transport = 0.0
+    total_spoilage = 0.0
 
     for item in ordered:
         if remaining <= 0:
@@ -211,11 +307,35 @@ def _build_combination_for_strategy(
         take_kg = round(min(avail, remaining), 3)
         if take_kg <= 0:
             continue
+        # Respect seller minimum lot constraint unless remaining shortfall is smaller than min_order on single-lot match
+        if take_kg < float(lst.min_order_kg or 0.0) and avail >= float(lst.min_order_kg or 0.0) and remaining >= avail:
+            take_kg = min(avail, float(lst.min_order_kg))
 
         dist = item["distance_km"]
         trans_share = _estimate_farmer_transport_cost(dist, take_kg)
         produce_cost = take_kg * lst.price_per_kg
-        landed_unit = round((produce_cost + trans_share) / take_kg, 2)
+        spoilage_share = estimate_spoilage_loss(produce_cost, lst.category, dist)
+        handling_share = round(take_kg * 0.5, 2)
+        fee_share = round(produce_cost * 0.015, 2)
+        landed_unit = round((produce_cost + trans_share + handling_share + spoilage_share + fee_share) / take_kg, 2)
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        eff_avail = (lst.available_from or lst.harvest_date or today_str)[:10]
+        is_avail_now = eff_avail <= today_str
+        eff_tier = getattr(seller, "verification_tier", "phone") or "phone"
+        seller_t_score = int(getattr(seller, "seller_trust_score", None) or seller.trust_score or 50)
+        rank_score, rank_breakdown = compute_7factor_ranking_score(
+            landed_per_kg=landed_unit,
+            max_price_per_kg=lst.price_per_kg * 1.15,
+            quality_grade=lst.quality_grade,
+            seller_trust_score=seller_t_score,
+            is_available_now=is_avail_now,
+            available_qty_kg=avail,
+            target_qty_kg=target_qty_kg,
+            distance_km=dist,
+            max_distance_km=150.0,
+            verification_tier=eff_tier,
+            is_aadhaar_verified=bool(seller.is_aadhaar_verified),
+        )
 
         allocations.append(
             {
@@ -224,7 +344,8 @@ def _build_combination_for_strategy(
                 "farmer_name": seller.name,
                 "farmer_district": seller.district,
                 "is_aadhaar_verified": seller.is_aadhaar_verified,
-                "trust_score": seller.trust_score,
+                "verification_tier": eff_tier,
+                "trust_score": seller_t_score,
                 "avg_rating": round(seller.avg_rating, 2),
                 "quality_grade": lst.quality_grade,
                 "available_qty_kg": avail,
@@ -232,22 +353,30 @@ def _build_combination_for_strategy(
                 "unit_price_per_kg": round(lst.price_per_kg, 2),
                 "distance_km": dist,
                 "est_transport_share": trans_share,
+                "estimated_spoilage_loss": spoilage_share,
                 "landed_unit_cost": landed_unit,
+                "landed_per_quintal": round(landed_unit * 100.0, 2),
+                "ranking_score": rank_score,
+                "ranking_breakdown": rank_breakdown,
                 "harvest_date": lst.harvest_date,
-                "available_from": (lst.available_from or lst.harvest_date or datetime.now(timezone.utc).strftime("%Y-%m-%d"))[:10],
-                "availability_status": "upcoming"
-                if (lst.available_from or lst.harvest_date or "")[:10] > datetime.now(timezone.utc).strftime("%Y-%m-%d")
-                else "available_now",
+                "available_from": eff_avail,
+                "availability_status": "available_now" if is_avail_now else "upcoming",
             }
         )
         total_produce_cost += produce_cost
         total_transport += trans_share
+        total_spoilage += spoilage_share
         remaining = round(remaining - take_kg, 3)
 
     fulfillable = round(target_qty_kg - max(0.0, remaining), 3)
     weighted_avg = round(total_produce_cost / fulfillable, 2) if fulfillable > 0 else 0.0
     handling = round(fulfillable * 0.5, 2) if fulfillable > 0 else 0.0
-    total_landed = round(total_produce_cost + total_transport + handling, 2)
+    platform_fee = round(total_produce_cost * 0.015, 2) if fulfillable > 0 else 0.0
+    split_penalty = round(max(0, len(allocations) - 1) * 45.0, 2)
+    total_landed = round(
+        total_produce_cost + total_transport + handling + total_spoilage + platform_fee + split_penalty, 2
+    )
+    landed_per_qtl = round((total_landed / fulfillable) * 100.0, 2) if fulfillable > 0 else 0.0
 
     labels = {
         "lowest_cost": "Lowest Total Landed Cost",
@@ -265,6 +394,10 @@ def _build_combination_for_strategy(
         "weighted_avg_price_per_kg": weighted_avg,
         "estimated_transport_cost": round(total_transport, 2),
         "handling_charges": handling,
+        "estimated_spoilage_loss": round(total_spoilage, 2),
+        "split_penalty_amount": split_penalty,
+        "platform_fee": platform_fee,
+        "landed_per_quintal": landed_per_qtl,
         "total_estimated_landed_cost": total_landed,
         "allocations": allocations,
     }

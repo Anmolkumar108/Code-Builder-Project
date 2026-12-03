@@ -1,3 +1,4 @@
+import argparse
 from datetime import datetime, timedelta, timezone
 import json
 
@@ -6,7 +7,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import Base, SessionLocal, engine, ensure_schema_migrations
 from app.models.listing import Listing, MandiPrice
-from app.models.trade import Chat, Deal, Logistics, Message, Rating
+from app.models.pooling import PoolOffer, PoolOrder
+from app.models.trade import Chat, Deal, Logistics, Message, Rating, Vehicle
 from app.models.user import User, UserKycPrivate
 from app.services.crop_visuals import resolve_default_crop_photo
 from app.services.security import hash_aadhaar, hash_password, hash_phone_login
@@ -511,15 +513,173 @@ def seed_database(db: Session) -> None:
         )
 
     db.commit()
+    seed_hackathon_demo_pack(db)
+
+
+def seed_hackathon_demo_pack(db: Session) -> None:
+    """Populate 5 Farmers (A-E, 20 kg @ ₹20/kg = 100 kg pool), 1 FPO Lead Aggregator, and 1 Vehicle Owner."""
+    demo_pw_hash = hash_password("demo1234")
+    now = datetime.now(timezone.utc)
+    potato_img = resolve_default_crop_photo("potato", "vegetables")
+    avatar = _ensure_demo_svg("demo_farmer.svg", "Kisan Pool", "#1b5e20")
+
+    fpo_user = db.query(User).filter(User.id == "usr_fpo_01").first()
+    if not fpo_user:
+        fpo_user = User(
+            id="usr_fpo_01",
+            name="Patna Kisan FPO Sangh",
+            email="fpo@kisansetu.demo",
+            phone_login_hash=hash_phone_login("9800000100"),
+            password_hash=demo_pw_hash,
+            role="fpo",
+            preferred_language="hi",
+            photo_url=avatar,
+            village="Danapur",
+            address_line="Danapur FPO Hub",
+            district="Patna",
+            state="Bihar",
+            pincode="801503",
+            latitude=25.63,
+            longitude=85.05,
+            is_aadhaar_verified=True,
+            verification_tier="business_fpo",
+            trust_score=86,
+            buyer_trust_score=84,
+            seller_trust_score=88,
+            dpdp_consent_at=now,
+        )
+        db.add(fpo_user)
+
+    veh_owner = db.query(User).filter(User.id == "usr_vehicle_01").first()
+    if not veh_owner:
+        veh_owner = User(
+            id="usr_vehicle_01",
+            name="Mahendra Transport (वाहन मालिक)",
+            email="vehicle@kisansetu.demo",
+            phone_login_hash=hash_phone_login("9800000101"),
+            password_hash=demo_pw_hash,
+            role="vehicle_owner",
+            preferred_language="hi",
+            photo_url=avatar,
+            village="Bihta",
+            address_line="Bihta Truck Stand",
+            district="Patna",
+            state="Bihar",
+            pincode="801103",
+            latitude=25.56,
+            longitude=84.87,
+            is_aadhaar_verified=True,
+            verification_tier="photo_kyc",
+            trust_score=76,
+            buyer_trust_score=76,
+            seller_trust_score=76,
+            dpdp_consent_at=now,
+        )
+        db.add(veh_owner)
+
+    farmers_spec = [
+        ("usr_farmer_a", "Kisan A (Ramu)", "farm_a@kisansetu.demo", "9800000201", "lst_pool_a", 25.56, 84.88),
+        ("usr_farmer_b", "Kisan B (Mohan)", "farm_b@kisansetu.demo", "9800000202", "lst_pool_b", 25.57, 84.89),
+        ("usr_farmer_c", "Kisan C (Sohan)", "farm_c@kisansetu.demo", "9800000203", "lst_pool_c", 25.58, 84.90),
+        ("usr_farmer_d", "Kisan D (Geeta)", "farm_d@kisansetu.demo", "9800000204", "lst_pool_d", 25.59, 84.91),
+        ("usr_farmer_e", "Kisan E (Lakshmi)", "farm_e@kisansetu.demo", "9800000205", "lst_pool_e", 25.60, 84.92),
+    ]
+    for idx, (uid, name, email, phone, lid, lat, lng) in enumerate(farmers_spec):
+        if not db.query(User).filter(User.id == uid).first():
+            db.add(
+                User(
+                    id=uid,
+                    name=name,
+                    email=email,
+                    phone_login_hash=hash_phone_login(phone),
+                    password_hash=demo_pw_hash,
+                    role="farmer",
+                    preferred_language="hi",
+                    photo_url=avatar,
+                    village=f"Bihta Ward {idx + 1}",
+                    address_line=f"Kisan Pool Plot {idx + 1}",
+                    district="Patna",
+                    state="Bihar",
+                    pincode="801103",
+                    latitude=lat,
+                    longitude=lng,
+                    is_aadhaar_verified=True,
+                    verification_tier="photo_kyc",
+                    trust_score=68,
+                    buyer_trust_score=65,
+                    seller_trust_score=70,
+                    dpdp_consent_at=now,
+                )
+            )
+            db.flush()
+            db.add(
+                UserKycPrivate(
+                    user_id=uid,
+                    phone_private=phone,
+                    masked_aadhaar=f"XXXX-XXXX-820{idx + 1}",
+                    aadhaar_hash=hash_aadhaar(f"99997777820{idx + 1}"),
+                    kyc_status="verified",
+                )
+            )
+        if not db.query(Listing).filter(Listing.id == lid).first():
+            db.add(
+                Listing(
+                    id=lid,
+                    seller_id=uid,
+                    listing_type="sell",
+                    crop_name="Potato",
+                    category="vegetables",
+                    quality_grade="A",
+                    quantity_kg=20.0,
+                    display_unit="kg",
+                    price_per_kg=20.0,
+                    min_price_per_kg=18.5,
+                    min_order_kg=5.0,
+                    mandi_ref_price_per_kg=19.0,
+                    harvest_date=now.strftime("%Y-%m-%d"),
+                    available_from=now.strftime("%Y-%m-%d"),
+                    district="Patna",
+                    state="Bihar",
+                    photos_json=json.dumps([potato_img]),
+                    description=f"Pool demo lot from {name}: 20 kg Grade-A Potato @ ₹20/kg.",
+                    status="active",
+                )
+            )
+
+    if not db.query(Vehicle).filter(Vehicle.id == "veh_patna_01").first():
+        db.add(
+            Vehicle(
+                id="veh_patna_01",
+                owner_id="usr_vehicle_01",
+                vehicle_type="tata_ace",
+                vehicle_number="BR-01-KS-2026",
+                capacity_kg=1500.0,
+                route_from_district="Patna",
+                route_to_district="Patna",
+                available_date=(now + timedelta(days=1)).strftime("%Y-%m-%d"),
+                rate_per_km=22.0,
+                allow_shared_load=True,
+                wait_minutes_limit=90,
+                status="available",
+            )
+        )
+
+    db.commit()
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Seed or reset KisanSetu demo database")
+    parser.add_argument("--reset", action="store_true", help="Drop & recreate all tables before seeding")
+    args = parser.parse_args()
+
+    if args.reset:
+        Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     ensure_schema_migrations()
     db = SessionLocal()
     try:
         seed_database(db)
-        print("KisanSetu demo database seeded successfully.")
+        print("KisanSetu demo database + hackathon 5-farmer pool pack seeded successfully.")
     finally:
         db.close()
 

@@ -37,9 +37,10 @@ export default function SellCropPage() {
   const [category, setCategory] = useState<CategoryType>("vegetables");
   const [qualityGrade, setQualityGrade] = useState<"A" | "B" | "Organic">("A");
   const [quantity, setQuantity] = useState("");
-  const [unit, setUnit] = useState<UnitType>("kg");
+  const [unit, setUnit] = useState<UnitType>("quintal");
   const [price, setPrice] = useState("");
-  const [priceUnit, setPriceUnit] = useState<UnitType>("kg");
+  const [priceUnit, setPriceUnit] = useState<UnitType>("quintal");
+  const [minPrice, setMinPrice] = useState("");
   const [minOrder, setMinOrder] = useState("10");
   const [minOrderUnit, setMinOrderUnit] = useState<UnitType>("kg");
   const [harvestDate, setHarvestDate] = useState("");
@@ -133,6 +134,12 @@ export default function SellCropPage() {
       fd.append("unit", unit);
       fd.append("price", price);
       fd.append("price_unit", priceUnit);
+      if (minPrice.trim()) fd.append("min_price", minPrice.trim());
+      const user = getStoredUser();
+      if (user?.latitude != null && user?.longitude != null) {
+        fd.append("photo_geo_lat", String(user.latitude));
+        fd.append("photo_geo_lng", String(user.longitude));
+      }
       fd.append("min_order", minOrder || "10");
       fd.append("min_order_unit", minOrderUnit);
       if (harvestDate) fd.append("harvest_date", harvestDate);
@@ -439,6 +446,26 @@ export default function SellCropPage() {
                 = ₹{pricePerKgPreview}/kg • ₹{pricePerQtlPreview}/quintal
               </p>
             )}
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-gray-700">
+              न्यूनतम स्वीकार्य कीमत (Min Price ₹/{priceUnit === "quintal" ? "क्विंटल" : "kg"})
+            </label>
+            <input
+              type="number"
+              min="0.1"
+              step="any"
+              value={minPrice}
+              onChange={(e) => setMinPrice(e.target.value)}
+              placeholder="वैकल्पिक (जैसे 1850)"
+              className="min-h-11 w-full rounded-xl border border-gray-300 px-3 text-sm"
+            />
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-900">
+            🛡️ <strong>नकली लिस्टिंग सुरक्षा:</strong> नए असत्यापित खातों के लिए अधिकतम 500 kg (5 क्विंटल) की सीमा और डुप्लिकेट फ़ोटो जाँच सक्रिय है।
           </div>
         </div>
 

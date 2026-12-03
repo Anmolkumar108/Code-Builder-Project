@@ -14,7 +14,7 @@ export type LanguageCode =
 
 export type UnitType = "kg" | "quintal";
 export type CategoryType = "vegetables" | "grains" | "fruits" | "spices" | "pulses";
-export type VehicleType = "auto" | "tata_ace" | "mini_truck";
+export type VehicleType = "auto" | "tata_ace" | "mini_truck" | "tractor_trolley";
 export type CostPayerType = "buyer" | "seller" | "split_50_50";
 export type DeliveryStatusType =
   | "pickup_scheduled"
@@ -28,6 +28,7 @@ export interface UserPublic {
   role: string;
   preferred_language: LanguageCode | string;
   photo_url: string | null;
+  village?: string | null;
   address_line: string;
   district: string;
   state: string;
@@ -35,7 +36,15 @@ export interface UserPublic {
   latitude: number | null;
   longitude: number | null;
   is_aadhaar_verified: boolean;
+  verification_tier?: string;
   trust_score: number;
+  buyer_trust_score?: number;
+  seller_trust_score?: number;
+  on_time_count?: number;
+  late_count?: number;
+  complaint_count?: number;
+  cancellation_count?: number;
+  dispute_lost_count?: number;
   avg_rating: number;
   rating_count: number;
   total_sold_kg: number;
@@ -48,6 +57,8 @@ export interface UserMe extends UserPublic {
   phone_masked: string | null;
   masked_aadhaar: string | null;
   kyc_status?: string;
+  business_proof_doc?: string | null;
+  dpdp_consent_at?: string | null;
   is_active?: boolean;
 }
 
@@ -78,9 +89,14 @@ export interface ListingOut {
   category: CategoryType | string;
   quality_grade: string;
   quantity_kg: number;
+  reserved_qty_kg?: number;
+  committed_qty_kg?: number;
+  available_qty_kg?: number;
   display_unit: UnitType | string;
   price_per_kg: number;
   price_per_quintal: number;
+  min_price_per_kg?: number | null;
+  landed_est_per_quintal?: number | null;
   min_order_kg: number;
   mandi_ref_price_per_kg: number;
   middleman_est_price_per_kg: number;
@@ -92,6 +108,9 @@ export interface ListingOut {
   availability_status: string;
   days_until_available: number;
   photos: string[];
+  photo_geo_lat?: number | null;
+  photo_geo_lng?: number | null;
+  report_count?: number;
   description: string | null;
   distance_km: number | null;
   status: string;
@@ -144,9 +163,11 @@ export interface MessageOut {
   id: string;
   chat_id: string;
   sender_id: string;
-  message_type: "text" | "offer" | "call_signal" | "system" | string;
+  message_type: "text" | "offer" | "call_signal" | "system" | "voice_note" | "photo" | string;
   content: string;
   source_lang: string;
+  media_url?: string | null;
+  media_type?: "audio" | "image" | string | null;
   offer_qty_kg: number | null;
   offer_price_per_kg: number | null;
   offer_status: "pending" | "accepted" | "rejected" | null;
@@ -179,9 +200,101 @@ export interface DealOut {
   agreed_price_per_kg: number;
   total_amount: number;
   escrow_status: string;
+  payment_protection_status?: string;
   deal_status: string;
+  workflow_state?: string;
+  current_version_no?: number;
+  buyer_confirmed?: boolean;
+  seller_confirmed?: boolean;
+  share_phone_after_accept?: boolean;
   is_rated: boolean;
   created_at: string;
+}
+
+export interface DealVersionOut {
+  id: string;
+  deal_id: string;
+  version_no: number;
+  proposed_by: string;
+  qty_kg: number;
+  price_per_kg: number;
+  pickup_location: string | null;
+  delivery_date: string | null;
+  terms_json: string;
+  created_at: string;
+}
+
+export interface DealEventOut {
+  id: string;
+  deal_id: string;
+  actor_id: string;
+  from_state: string | null;
+  to_state: string;
+  note: string | null;
+  created_at: string;
+}
+
+export interface DealDetailOut extends DealOut {
+  versions: DealVersionOut[];
+  events: DealEventOut[];
+  partner_phone_revealed: string | null;
+  is_sandbox_payment: boolean;
+}
+
+export interface VehicleOut {
+  id: string;
+  owner_id: string;
+  owner_name: string | null;
+  vehicle_type: string;
+  vehicle_number: string | null;
+  capacity_kg: number;
+  route_from_district: string;
+  route_to_district: string;
+  available_date: string;
+  rate_per_km: number;
+  allow_shared_load: boolean;
+  wait_minutes_limit: number;
+  status: string;
+  created_at: string;
+}
+
+export interface VehicleBookingOut {
+  id: string;
+  vehicle_id: string;
+  deal_id: string | null;
+  pool_order_id: string | null;
+  shipper_id: string;
+  load_mode: string;
+  cargo_qty_kg: number;
+  distance_km: number;
+  quintal_km: number;
+  allocated_fare: number;
+  fare_share_ratio: number;
+  buyer_loading_quality_ok: boolean | null;
+  loading_measured_kg: number | null;
+  loading_notes: string | null;
+  wait_status: string;
+  reschedule_reason: string | null;
+  created_at: string;
+}
+
+export interface BuyerPoolLotItem extends FarmerLotItem {
+  agreed_amount: number;
+  loaded_qty_kg: number;
+  shortfall_kg: number;
+  leftover_amount: number;
+  aadhaar_payout_mode?: string;
+}
+
+export interface BuyerPoolSettlementGroup {
+  pool_order_id: string;
+  crop_name: string;
+  pool_status: string;
+  required_qty_kg: number;
+  total_estimated_landed_cost: number;
+  payment_deposited: boolean;
+  payment: PaymentTransactionItem | null;
+  lots: BuyerPoolLotItem[];
 }
 
 export interface LogisticsEstimateResponse {

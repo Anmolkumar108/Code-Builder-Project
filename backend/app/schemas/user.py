@@ -19,11 +19,20 @@ class UserPublic(BaseModel):
     address_line: str
     district: str
     state: str
+    village: Optional[str] = None
     pincode: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     is_aadhaar_verified: bool
+    verification_tier: str = "phone"
     trust_score: int
+    buyer_trust_score: int = 50
+    seller_trust_score: int = 50
+    on_time_count: int = 0
+    late_count: int = 0
+    complaint_count: int = 0
+    cancellation_count: int = 0
+    dispute_lost_count: int = 0
     avg_rating: float
     rating_count: int
     total_sold_kg: float
@@ -38,6 +47,8 @@ class UserMe(UserPublic):
     phone_masked: Optional[str] = None
     masked_aadhaar: Optional[str] = None
     kyc_status: str = "not_submitted"
+    business_proof_doc: Optional[str] = None
+    dpdp_consent_at: Optional[datetime] = None
     is_active: bool = True
 
 
@@ -89,11 +100,22 @@ class ForgotPasswordResetRequest(BaseModel):
 class RegisterRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
     password: str = Field(..., min_length=8, max_length=128)
-    role: Literal["farmer", "buyer", "both"] = "farmer"
+    role: Literal[
+        "farmer",
+        "fpo",
+        "trader",
+        "wholesaler",
+        "retailer",
+        "processor",
+        "vehicle_owner",
+        "buyer",
+        "both",
+    ] = "farmer"
     preferred_language: str = "hi"
     email: Optional[str] = None
     phone: Optional[str] = None
     otp_token: str = Field(..., min_length=8)
+    village: Optional[str] = Field(default=None, max_length=120)
     address_line: str = Field(..., min_length=2, max_length=300)
     district: str = Field(..., min_length=2, max_length=100)
     state: str = Field(..., min_length=2, max_length=100)
@@ -101,6 +123,7 @@ class RegisterRequest(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     aadhaar_number: Optional[str] = None
+    dpdp_consent: bool = True
 
 
 class KycVerifyResponse(BaseModel):

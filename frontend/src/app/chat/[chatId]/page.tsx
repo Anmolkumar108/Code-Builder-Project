@@ -16,25 +16,31 @@ import {
   Lock,
   Loader2,
   ArrowLeft,
+  Camera,
+  Mic,
+  FileText,
 } from "lucide-react";
 import { useAppLanguage, useT } from "@/i18n/LanguageContext";
 import {
   completeDeal,
   fetchChatDetail,
+  fetchDealDetail,
   fetchMe,
   getStoredToken,
   getStoredUser,
   listMyDeals,
   lockDeal,
+  openDealSummaryHtml,
   requestMaskedCall,
   resolveMediaUrl,
   respondToOffer,
   saveAuthSession,
   sendChatMessageRest,
   translateText,
+  uploadChatMedia,
   WS_BASE_URL,
 } from "@/lib/api";
-import type { ChatDetailOut, DealOut, MessageOut } from "@/lib/types";
+import type { ChatDetailOut, DealDetailOut, DealOut, MessageOut } from "@/lib/types";
 import { VoiceMicButton } from "@/components/VoiceMicButton";
 import { ReadAloudButton } from "@/components/ReadAloudButton";
 import { LogisticsModal } from "@/components/LogisticsModal";
@@ -49,6 +55,9 @@ export default function ChatRoomPage() {
   const [chat, setChat] = useState<ChatDetailOut | null>(null);
   const [messages, setMessages] = useState<MessageOut[]>([]);
   const [deal, setDeal] = useState<DealOut | null>(null);
+  const [dealDetail, setDealDetail] = useState<DealDetailOut | null>(null);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,6 +95,14 @@ export default function ChatRoomPage() {
       const deals = await listMyDeals();
       const matching = deals.find((d) => d.chat_id === chatId) || null;
       setDeal(matching);
+      if (matching) {
+        try {
+          const det = await fetchDealDetail(matching.id);
+          setDealDetail(det);
+        } catch {
+          // ignore
+        }
+      }
     } catch {
       // ignore
     }
@@ -397,7 +414,7 @@ export default function ChatRoomPage() {
         </div>
       )}
 
-      {/* Deal / Escrow / Logistics / Rating Status Bar */}
+      {/* Deal / Protected Payment (Sandbox) / Logistics / Rating Status Bar */}
       {deal && (
         <div
           data-testid="deal-status-banner"
@@ -405,16 +422,32 @@ export default function ChatRoomPage() {
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-extrabold text-kisan-900">
+              <span className="inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                SANDBOX / डेमो • वर्ज़न v{dealDetail?.current_version_no ?? deal.current_version_no ?? 1} • {dealDetail?.workflow_state ?? deal.workflow_state ?? "ACCEPTED"}
+              </span>
+              <p className="mt-1 text-sm font-extrabold text-kisan-900">
                 {deal.deal_status === "completed" ? t("dealCompleted") : t("dealLockedBanner")}:{" "}
                 {deal.agreed_qty_kg} kg @ ₹{deal.agreed_price_per_kg}/kg = ₹{deal.total_amount}
               </p>
               <p className="mt-0.5 text-xs font-semibold text-kisan-700">
                 🔒 {deal.escrow_status === "released" ? t("escrowReleased") : t("escrowHeld")}
               </p>
+              {dealDetail?.partner_phone_revealed && (
+                <p className="mt-1 text-xs font-extrabold text-emerald-800">
+                  📞 डील स्वीकृत संपर्क: {dealDetail.partner_phone_revealed}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void openDealSummaryHtml(deal.id)}
+                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-kisan-400 bg-white px-3 text-xs font-bold text-kisan-900 hover:bg-kisan-100"
+              >
+                <FileText className="h-4 w-4" />
+                <span>सारांश / PDF</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setLogisticsOpen(true)}
@@ -555,6 +588,16 @@ export default function ChatRoomPage() {
                 }`}
               >
                 <p>{displayText}</p>
+                {msg.media_url && msg.media_type === "image" && (
+                  <img
+                    src={resolveMediaUrl(msg.media_url)}
+                    alt="Chat photo"
+                    className="mt-2 max-h-48 rounded-xl border object-cover"
+                  />
+                )}
+                {msg.media_url && msg.media_type === "audio" && (
+                  <audio controls src={resolveMediaUrl(msg.media_url)} className="mt-2 w-56" />
+                )}
                 {autoTranslate && translated && translated !== msg.content && (
                   <p
                     className={`mt-1 text-[11px] ${
@@ -662,6 +705,74 @@ export default function ChatRoomPage() {
         <VoiceMicButton
           onTranscript={(spoken) => setTextInput((prev) => (prev ? `${prev} ${spoken}` : spoken))}
         />
+
+        <label className="inline-flex min-h-12 cursor-pointer items-center gap-1 rounded-xl border border-gray-300 bg-gray-50 px-3 text-xs font-bold text-gray-700 hover:bg-gray-100">
+          <Camera className="h-4 w-4 text-kisan-700" />
+          <span className="hidden sm:inline">फ़ोटो</span>
+          <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f || !chatId) return;
+              try {
+                const msg = await uploadChatMedia(chatId, f, "image", "साझा फ़ोटो / Shared photo");
+                setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Photo upload failed");
+              }
+            }}
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={async () => {
+            if (!chatId) return;
+            if (recordingVoice && mediaRecRef.current) {
+              mediaRecRef.current.stop();
+              setRecordingVoice(false);
+              return;
+            }
+            if (typeof navigator === "undefined" || !navigator.mediaDevices) {
+              setError("वॉइस नोट के लिए ब्राउज़र माइक्रोफ़ोन उपलब्ध नहीं है।");
+              return;
+            }
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              const rec = new MediaRecorder(stream);
+              const chunks: BlobPart[] = [];
+              rec.ondataavailable = (ev) => {
+                if (ev.data.size > 0) chunks.push(ev.data);
+              };
+              rec.onstop = async () => {
+                stream.getTracks().forEach((tr) => tr.stop());
+                const blob = new Blob(chunks, { type: "audio/webm" });
+                const audioFile = new File([blob], "voice-note.webm", { type: "audio/webm" });
+                try {
+                  const msg = await uploadChatMedia(chatId, audioFile, "audio", "🎤 वॉइस नोट");
+                  setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Voice upload failed");
+                }
+              };
+              mediaRecRef.current = rec;
+              rec.start();
+              setRecordingVoice(true);
+            } catch {
+              setError("माइक्रोफ़ोन अनुमति अस्वीकृत या अनुपलब्ध।");
+            }
+          }}
+          className={`inline-flex min-h-12 items-center gap-1 rounded-xl border px-3 text-xs font-bold ${
+            recordingVoice
+              ? "border-red-400 bg-red-100 text-red-800"
+              : "border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100"
+          }`}
+        >
+          <Mic className="h-4 w-4" />
+          <span className="hidden sm:inline">{recordingVoice ? "रोकें" : "वॉइस नोट"}</span>
+        </button>
 
         <button
           type="submit"

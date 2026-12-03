@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.db import get_db
 from app.deps import bearer_scheme, build_listing_out, build_user_me, require_admin
-from app.models.listing import Listing, MandiPrice
+from app.models.listing import Listing, ListingReport, MandiPrice
 from app.models.pooling import (
     AuditLog,
     FarmerLot,
@@ -551,6 +551,66 @@ def admin_delete_listing(
     )
     db.commit()
     return {"deleted": True, "listing_id": listing_id}
+
+
+@router.get("/reports")
+def admin_list_reports(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """List community-reported suspicious/fake listings for fast admin moderation."""
+    reports = db.query(ListingReport).order_by(ListingReport.created_at.desc()).all()
+    out = []
+    for rep in reports:
+        lst = db.query(Listing).filter(Listing.id == rep.listing_id).first()
+        reporter = db.query(User).filter(User.id == rep.reporter_id).first()
+        out.append(
+            {
+                "id": rep.id,
+                "listing_id": rep.listing_id,
+                "crop_name": lst.crop_name if lst else "Removed Listing",
+                "seller_id": lst.seller_id if lst else None,
+                "reporter_name": reporter.name if reporter else rep.reporter_id,
+                "reason": rep.reason,
+                "status": rep.status,
+                "created_at": rep.created_at,
+            }
+        )
+    return {"items": out}
+
+
+@router.post("/reports/{report_id}/resolve")
+def admin_resolve_listing_report(
+    report_id: str,
+    action: str = "remove_listing",
+    request: Request = None,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Dismiss a report or immediately remove the offending fake listing."""
+    rep = db.query(ListingReport).filter(ListingReport.id == report_id).first()
+    if not rep:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if action == "remove_listing":
+        lst = db.query(Listing).filter(Listing.id == rep.listing_id).first()
+        if lst:
+            lst.status = "paused"
+            if lst.seller:
+                lst.seller.complaint_count = int(getattr(lst.seller, "complaint_count", 0) or 0) + 1
+        rep.status = "removed"
+    else:
+        rep.status = "dismissed"
+    record_admin_audit(
+        db,
+        admin_id=admin.id,
+        action=f"admin_report_{rep.status}",
+        entity_type="listing_report",
+        entity_id=rep.id,
+        request=request,
+        details={"listing_id": rep.listing_id, "action": action},
+    )
+    db.commit()
+    return {"id": rep.id, "status": rep.status}
 
 
 @router.get("/deals")

@@ -12,9 +12,12 @@ from app.models import (  # noqa: F401
     AuditLog,
     Chat,
     Deal,
+    DealEvent,
+    DealVersion,
     FarmerLot,
     FarmerSettlement,
     Listing,
+    ListingReport,
     Logistics,
     LotDispute,
     MandiPrice,
@@ -25,8 +28,11 @@ from app.models import (  # noqa: F401
     PoolOffer,
     PoolOrder,
     Rating,
+    StockReservation,
     User,
     UserKycPrivate,
+    Vehicle,
+    VehicleBooking,
 )
 from app.routers import admin, ai, auth, chats, deals, listings, logistics, lots_payments, pooling, prices, ratings, users
 

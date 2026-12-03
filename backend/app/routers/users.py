@@ -20,9 +20,9 @@ from app.schemas.user import (
     UserMe,
 )
 from app.services.aadhaar_ocr import verify_aadhaar_card_image
-from app.services.pricing_units import compute_trust_score
+from app.services.pricing_units import compute_trust_score, refresh_user_trust_scores
 from app.services.security import hash_aadhaar, is_valid_aadhaar_verhoeff, mask_aadhaar
-from app.services.storage import _read_validated_image, save_private_kyc_bytes
+from app.services.storage import _read_validated_image, save_private_kyc_bytes, save_public_media
 
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -77,13 +77,9 @@ async def submit_my_kyc(
     kyc.verified_at = datetime.now(timezone.utc)
 
     current_user.is_aadhaar_verified = True
-    current_user.trust_score = compute_trust_score(
-        is_aadhaar_verified=True,
-        total_deals=current_user.total_deals,
-        avg_rating=current_user.avg_rating,
-        rating_count=current_user.rating_count,
-        has_location_profile=True,
-    )
+    if getattr(current_user, "verification_tier", "phone") == "phone":
+        current_user.verification_tier = "photo_kyc"
+    refresh_user_trust_scores(current_user)
     db.commit()
     db.refresh(current_user)
 
@@ -110,6 +106,76 @@ def update_my_language(
     current_user.preferred_language = lang
     db.commit()
     return LanguageUpdateResponse(preferred_language=lang)
+
+
+@router.get("/privacy-notice")
+def get_dpdp_privacy_notice():
+    """Return bilingual DPDP Act privacy & Sandbox disclosure notice."""
+    return {
+        "act": "DPDP Act India (Demo Compliance Summary)",
+        "is_sandbox": True,
+        "hindi_summary": (
+            "आपका आधार नंबर, कार्ड या UPI पिन कभी भी सार्वजनिक नहीं किया जाता। "
+            "फ़ोन नंबर केवल डील स्वीकार होने और आपकी सहमति के बाद ही डील के दूसरे पक्ष को दिखता है। "
+            "भुगतान सुविधा अभी SANDBOX / डेमो मोड में है।"
+        ),
+        "english_summary": (
+            "Your Aadhaar photo, number, card, or UPI PIN are never publicly exposed or stored in payment fields. "
+            "Phone numbers stay hidden until a deal is mutually accepted with your consent. "
+            "Payment protection currently runs in SANDBOX / Demo mode."
+        ),
+        "deletion_endpoint": "DELETE /api/users/me",
+    }
+
+
+@router.post("/me/business-proof")
+async def upload_business_or_fpo_proof(
+    proof_doc: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Upgrade account verification tier to business_fpo with private document proof."""
+    doc_bytes = await _read_validated_image(proof_doc)
+    saved_path = save_private_kyc_bytes(doc_bytes, proof_doc.filename or "fpo_proof.jpg", current_user.id)
+    current_user.business_proof_doc = saved_path
+    current_user.verification_tier = "business_fpo"
+    refresh_user_trust_scores(current_user)
+    db.commit()
+    db.refresh(current_user)
+    return {
+        "verification_tier": current_user.verification_tier,
+        "trust_score": current_user.trust_score,
+        "seller_trust_score": current_user.seller_trust_score,
+        "buyer_trust_score": current_user.buyer_trust_score,
+    }
+
+
+@router.delete("/me")
+def delete_or_anonymize_my_account(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """DPDP Act right-to-erasure: scrub private KYC & deactivate listings cleanly."""
+    kyc = db.query(UserKycPrivate).filter(UserKycPrivate.user_id == current_user.id).first()
+    if kyc:
+        kyc.phone_private = None
+        kyc.masked_aadhaar = None
+        kyc.aadhaar_hash = None
+        kyc.aadhaar_photo_path = None
+        kyc.kyc_status = "erased_dpdp"
+        kyc.kyc_notes = "Erased by user under DPDP request"
+
+    db.query(Listing).filter(Listing.seller_id == current_user.id, Listing.status == "active").update(
+        {"status": "paused"}
+    )
+    current_user.name = f"Deleted User ({current_user.id[:6]})"
+    current_user.email = None
+    current_user.phone_login_hash = None
+    current_user.photo_url = None
+    current_user.business_proof_doc = None
+    current_user.is_active = False
+    db.commit()
+    return {"erased": True, "user_id": current_user.id, "dpdp_status": "completed"}
 
 
 @router.get("/{user_id}/public", response_model=UserPublicProfileResponse)

@@ -17,22 +17,28 @@ import {
 import { ReadAloudButton } from "@/components/ReadAloudButton";
 import { useT } from "@/i18n/LanguageContext";
 import {
+  buyerConfirmLotLoaded,
   farmerConsentLotDispute,
+  fetchBuyerPoolLots,
   fetchFarmerMyLots,
   fetchFarmerPoolOffers,
   fetchFarmerSettlementDashboard,
   getStoredUser,
+  initiatePoolPayment,
   openPoolOfferChat,
   respondToPoolOffer,
+  sandboxConfirmPayment,
+  triggerLotShortfallAction,
   updateLotDelivery,
 } from "@/lib/api";
 import type {
+  BuyerPoolSettlementGroup,
   FarmerIncomingOffer,
   FarmerLotItem,
   FarmerSettlementDashboard,
 } from "@/lib/types";
 
-type FarmerTab = "offers" | "lots" | "settlements";
+type FarmerTab = "buyer_lots" | "offers" | "lots" | "settlements";
 
 export default function FarmerPoolsPage() {
   const { t } = useT();
@@ -41,10 +47,13 @@ export default function FarmerPoolsPage() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [offers, setOffers] = useState<FarmerIncomingOffer[]>([]);
   const [lots, setLots] = useState<FarmerLotItem[]>([]);
+  const [buyerGroups, setBuyerGroups] = useState<BuyerPoolSettlementGroup[]>([]);
   const [dashboard, setDashboard] = useState<FarmerSettlementDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [buyerNotice, setBuyerNotice] = useState<string | null>(null);
+  const [loadedQtyMap, setLoadedQtyMap] = useState<Record<string, string>>({});
 
   const [partialQtyMap, setPartialQtyMap] = useState<Record<string, string>>({});
   const [counterPriceMap, setCounterPriceMap] = useState<Record<string, string>>({});
@@ -64,14 +73,22 @@ export default function FarmerPoolsPage() {
     setLoggedIn(true);
     setError(null);
     try {
-      const [offData, lotData, setData] = await Promise.all([
+      const [offData, lotData, setData, buyerData] = await Promise.all([
         fetchFarmerPoolOffers(),
         fetchFarmerMyLots(),
         fetchFarmerSettlementDashboard(),
+        fetchBuyerPoolLots().catch(() => ({ items: [], is_sandbox: true })),
       ]);
       setOffers(offData);
       setLots(lotData);
       setDashboard(setData);
+      setBuyerGroups(buyerData.items);
+      if (typeof window !== "undefined") {
+        const qpTab = new URLSearchParams(window.location.search).get("tab");
+        if (qpTab === "buyer_lots" || (buyerData.items.length > 0 && offData.length === 0 && lotData.length === 0)) {
+          setTab("buyer_lots");
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load farmer pool data.");
     } finally {
@@ -157,6 +174,58 @@ export default function FarmerPoolsPage() {
     }
   };
 
+  const handleBuyerDepositSandbox = async (poolOrderId: string) => {
+    setBusyId(`pay_${poolOrderId}`);
+    setError(null);
+    setBuyerNotice(null);
+    try {
+      const tx = await initiatePoolPayment(poolOrderId, `deposit_${poolOrderId}_${Date.now()}`);
+      await sandboxConfirmPayment(tx.id, "captured", "Sandbox Platform Deposit (Demo)");
+      setBuyerNotice("✅ पूरा भुगतान प्लेटफ़ॉर्म पर जमा हो गया (SANDBOX)। अब लोड होने पर विक्रेता को पैसा भेजें।");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Payment deposit failed");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBuyerConfirmLoaded = async (lotId: string, defaultQty: number) => {
+    setBusyId(`load_${lotId}`);
+    setError(null);
+    setBuyerNotice(null);
+    try {
+      const qty = Number(loadedQtyMap[lotId] ?? defaultQty);
+      const updated = await buyerConfirmLotLoaded(lotId, { loaded_qty_kg: qty });
+      setBuyerNotice(
+        `✅ ${qty} kg लोड कन्फ़र्म! विक्रेता को आधार-सीडेड पेमेंट (${updated.settlement?.payout_reference || "SANDBOX"}) जारी हो गया।`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Loading confirmation failed");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleShortfallAction = async (
+    lotId: string,
+    action: "find_nearby_seller" | "refund_remaining"
+  ) => {
+    setBusyId(`sf_${lotId}_${action}`);
+    setError(null);
+    setBuyerNotice(null);
+    try {
+      const res = await triggerLotShortfallAction(lotId, action);
+      setBuyerNotice(res.message);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Shortfall action failed");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   if (!loggedIn && !loading) {
     return (
       <div className="rounded-3xl border border-amber-300 bg-amber-50 p-6 text-center">
@@ -208,11 +277,21 @@ export default function FarmerPoolsPage() {
           {error}
         </div>
       )}
+      {buyerNotice && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-900">
+          {buyerNotice}
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex gap-2 overflow-x-auto pb-1">
         {(
           [
+            {
+              id: "buyer_lots",
+              label: `खरीदार पूल व लॉट सेटलमेंट (${buyerGroups.length})`,
+              icon: Package,
+            },
             { id: "offers", label: `Pool Offers (${offers.length})`, icon: Handshake },
             { id: "lots", label: `My Delivery Lots (${lots.length})`, icon: Truck },
             {
@@ -237,6 +316,132 @@ export default function FarmerPoolsPage() {
           </button>
         ))}
       </div>
+
+      {/* TAB 0: BUYER POOL OFFER & LOT SETTLEMENT HUB */}
+      {tab === "buyer_lots" && (
+        <div className="space-y-5">
+          {buyerGroups.length === 0 ? (
+            <div className="rounded-3xl border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
+              अभी कोई लॉक की गई खरीदार पूल डील नहीं है।{" "}
+              <Link href="/pool/new" className="font-bold text-kisan-700 underline">
+                नया स्मार्ट सप्लाई पूल बनाएं →
+              </Link>
+            </div>
+          ) : (
+            buyerGroups.map((grp) => (
+              <div key={grp.pool_order_id} className="rounded-3xl border border-kisan-200 bg-white p-5 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
+                  <div>
+                    <span className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold text-amber-900">
+                      SANDBOX / डेमो — सुरक्षित भुगतान (सैंडबॉक्स) + आधार-सीडेड पेआउट
+                    </span>
+                    <h2 className="mt-2 text-lg font-extrabold text-gray-900">
+                      {grp.crop_name} • कुल ऑर्डर {grp.required_qty_kg} kg • अनुमानित लागत ₹{grp.total_estimated_landed_cost}
+                    </h2>
+                  </div>
+                  {!grp.payment_deposited ? (
+                    <button
+                      type="button"
+                      disabled={busyId === `pay_${grp.pool_order_id}`}
+                      onClick={() => handleBuyerDepositSandbox(grp.pool_order_id)}
+                      className="rounded-2xl bg-indigo-700 px-5 py-3 text-sm font-extrabold text-white hover:bg-indigo-800 disabled:opacity-50"
+                    >
+                      1️⃣ पूरा भुगतान प्लेटफ़ॉर्म में जमा करें (SANDBOX)
+                    </button>
+                  ) : (
+                    <span className="rounded-2xl bg-emerald-100 px-4 py-2 text-xs font-extrabold text-emerald-900">
+                      ✅ प्लेटफ़ॉर्म भुगतान जमा: ₹{grp.payment?.total_payable_amount} (Ref: {grp.payment?.provider_order_ref})
+                      {grp.payment && grp.payment.refunded_amount > 0 && ` • रिफंड: ₹${grp.payment.refunded_amount}`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  {grp.lots.map((lot) => {
+                    const isPaid = lot.settlement?.status === "paid";
+                    const hasShortfall = lot.shortfall_kg > 0;
+                    return (
+                      <div key={lot.id} className="rounded-2xl border border-gray-200 bg-gray-50/70 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <p className="text-base font-extrabold text-gray-900">
+                              👨‍🌾 विक्रेता: {lot.farmer_name || lot.farmer_id}
+                            </p>
+                            <p className="text-xs text-gray-700">
+                              सौदा मात्रा: <strong>{lot.agreed_qty_kg} kg</strong> @{" "}
+                              <strong>₹{lot.agreed_price_per_kg}/kg</strong> • सौदा राशि:{" "}
+                              <strong>₹{lot.agreed_amount}</strong>
+                            </p>
+                            <p className="text-xs text-gray-600">
+                              खरीदार द्वारा प्राप्त/लोड मात्रा:{" "}
+                              <strong>{lot.buyer_acknowledged ? `${lot.loaded_qty_kg} kg` : "अभी लोड की पुष्टि बाकी"}</strong>
+                            </p>
+                          </div>
+
+                          {isPaid ? (
+                            <span className="rounded-xl bg-emerald-100 px-3 py-2 text-xs font-extrabold text-emerald-900">
+                              ✅ आधार-सीडेड भुगतान जारी: ₹{lot.settlement?.net_payable_amount} ({lot.settlement?.payout_reference})
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="number"
+                                min="0.5"
+                                max={lot.agreed_qty_kg}
+                                step="any"
+                                value={loadedQtyMap[lot.id] ?? String(lot.agreed_qty_kg)}
+                                onChange={(e) =>
+                                  setLoadedQtyMap((prev) => ({ ...prev, [lot.id]: e.target.value }))
+                                }
+                                className="w-28 rounded-xl border bg-white px-3 py-2 text-sm font-bold"
+                              />
+                              <button
+                                type="button"
+                                disabled={!grp.payment_deposited || busyId === `load_${lot.id}`}
+                                onClick={() => handleBuyerConfirmLoaded(lot.id, lot.agreed_qty_kg)}
+                                className="rounded-xl bg-kisan-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-kisan-800 disabled:opacity-50"
+                              >
+                                2️⃣ सामान लोड हुआ — तुरंत भुगतान भेजें
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {hasShortfall && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs">
+                            <span className="font-bold text-amber-950">
+                              ⚠️ कम सामान लोड हुआ ({lot.shortfall_kg} kg बाकी • बची राशि ₹{lot.leftover_amount})
+                              {lot.rejection_reason ? ` — ${lot.rejection_reason}` : ""}
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={busyId === `sf_${lot.id}_find_nearby_seller`}
+                                onClick={() => handleShortfallAction(lot.id, "find_nearby_seller")}
+                                className="rounded-xl bg-kisan-700 px-3 py-1.5 font-extrabold text-white"
+                              >
+                                🔍 नज़दीकी अन्य विक्रेता खोजें
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === `sf_${lot.id}_refund_remaining`}
+                                onClick={() => handleShortfallAction(lot.id, "refund_remaining")}
+                                className="rounded-xl border border-indigo-400 bg-indigo-50 px-3 py-1.5 font-extrabold text-indigo-900"
+                              >
+                                💸 बचा पैसा रिफंड लें (SANDBOX)
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {/* TAB 1: FARMER INCOMING POOL OFFERS */}
       {tab === "offers" && (
