@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
+from app.models.pooling import PoolOrder
 from app.models.trade import Deal, Logistics, Vehicle, VehicleBooking
 from app.models.user import User
 from app.routers.deals import complete_deal_atomic
@@ -169,6 +170,15 @@ def book_vehicle_freight(
     if payload.load_mode == "shared" and not vehicle.allow_shared_load:
         raise HTTPException(status_code=400, detail="This vehicle only accepts full-load bookings")
 
+    if payload.deal_id:
+        deal = db.query(Deal).filter(Deal.id == payload.deal_id).first()
+        if not deal or current_user.id not in {deal.buyer_id, deal.seller_id}:
+            raise HTTPException(status_code=403, detail="Not authorized to link this deal to freight")
+    if payload.pool_order_id:
+        pool = db.query(PoolOrder).filter(PoolOrder.id == payload.pool_order_id).first()
+        if not pool or pool.buyer_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Not authorized to link this pool order to freight")
+
     cargo_kg = round(payload.cargo_qty_quintal * 100.0, 2)
     existing_bookings = db.query(VehicleBooking).filter(VehicleBooking.vehicle_id == vehicle_id).all()
     used_kg = sum(b.cargo_qty_kg for b in existing_bookings)
@@ -246,6 +256,16 @@ def record_loading_point_check(
     booking = db.query(VehicleBooking).filter(VehicleBooking.id == booking_id).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Vehicle booking not found")
+    vehicle = db.query(Vehicle).filter(Vehicle.id == booking.vehicle_id).first()
+    allowed_ids = {booking.shipper_id}
+    if vehicle:
+        allowed_ids.add(vehicle.owner_id)
+    if booking.deal_id:
+        deal = db.query(Deal).filter(Deal.id == booking.deal_id).first()
+        if deal:
+            allowed_ids.update({deal.buyer_id, deal.seller_id})
+    if current_user.role != "admin" and current_user.id not in allowed_ids:
+        raise HTTPException(status_code=403, detail="Not authorized to verify loading on this booking")
 
     booking.buyer_loading_quality_ok = payload.quality_ok
     booking.loading_measured_kg = round(payload.measured_qty_kg, 2)
@@ -277,6 +297,12 @@ def update_wait_or_reschedule(
     booking = db.query(VehicleBooking).filter(VehicleBooking.id == booking_id).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Vehicle booking not found")
+    vehicle = db.query(Vehicle).filter(Vehicle.id == booking.vehicle_id).first()
+    allowed_ids = {booking.shipper_id}
+    if vehicle:
+        allowed_ids.add(vehicle.owner_id)
+    if current_user.role != "admin" and current_user.id not in allowed_ids:
+        raise HTTPException(status_code=403, detail="Not authorized to update wait status on this booking")
 
     booking.wait_status = payload.wait_status
     booking.reschedule_reason = payload.reason.strip()

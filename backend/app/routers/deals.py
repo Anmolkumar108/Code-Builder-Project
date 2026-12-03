@@ -223,6 +223,13 @@ def create_versioned_deal_draft(
     listing = db.query(Listing).filter(Listing.id == payload.listing_id).first()
     if not listing or listing.status != "active":
         raise HTTPException(status_code=400, detail="Listing not found or inactive")
+    if chat.listing_id != listing.id:
+        raise HTTPException(status_code=400, detail="Listing does not match the specified chat")
+    if payload.qty_kg < listing.min_order_kg:
+        raise HTTPException(
+            status_code=400,
+            detail=f"qty_kg ({payload.qty_kg}) is below minimum order ({listing.min_order_kg} kg)",
+        )
     avail_kg = get_available_qty_kg(listing)
     if payload.qty_kg > avail_kg:
         raise HTTPException(status_code=400, detail=f"Requested qty exceeds available stock ({avail_kg:g} kg)")

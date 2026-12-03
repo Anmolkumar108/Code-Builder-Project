@@ -231,6 +231,16 @@ def test_smart_pool_5_farmers_and_loading_settlement_with_shortfall(db_session):
     assert refund["refunded_amount"] > 0
     assert refund["is_simulated"] is True
 
+    # Double shortfall refund MUST be rejected (idempotency guard)
+    with pytest.raises(HTTPException) as dup_ref:
+        handle_buyer_loading_shortfall(
+            first_lot_id,
+            BuyerShortfallActionRequest(action="refund_remaining"),
+            current_user=buyer,
+            db=db_session,
+        )
+    assert dup_ref.value.status_code == 400
+
 
 def test_versioned_digital_deal_phone_reveal_and_html_summary(db_session):
     buyer = _user(db_session, "usr_priya")
@@ -350,6 +360,17 @@ def test_freight_shared_load_quintal_km_and_loading_check(db_session):
         db=db_session,
     )
     assert checked.wait_status == "loaded"
+
+    # Unrelated user cannot mutate someone else's freight booking (IDOR protection)
+    outsider = _user(db_session, "usr_ramesh")
+    with pytest.raises(HTTPException) as idor_exc:
+        record_loading_point_check(
+            booking.id,
+            LoadingQualityCheckRequest(quality_ok=False, measured_qty_kg=10.0),
+            current_user=outsider,
+            db=db_session,
+        )
+    assert idor_exc.value.status_code == 403
 
 
 def test_anti_fake_guards_report_and_dpdp_delete(db_session):

@@ -206,7 +206,9 @@ def buyer_confirm_loaded_and_settle_farmer(
         raise HTTPException(status_code=404, detail="Lot not found")
     if lot.buyer_id != current_user.id:
         raise HTTPException(status_code=403, detail="Only the buyer can confirm lot loading")
-    if lot.settlement_status == "settled" and lot.settlement and lot.settlement.status == "paid":
+    if lot.buyer_acknowledged or (
+        lot.settlement_status == "settled" and lot.settlement and lot.settlement.status == "paid"
+    ):
         raise HTTPException(status_code=400, detail="This lot is already loaded and paid to seller")
 
     pay_tx = (
@@ -314,6 +316,14 @@ def handle_buyer_loading_shortfall(
     shortfall_kg = round(max(0.0, lot.agreed_qty_kg - (lot.accepted_qty_kg or 0.0)), 3)
     if shortfall_kg <= 0:
         raise HTTPException(status_code=400, detail="No leftover shortfall on this lot")
+    if lot.rejection_reason and (
+        lot.rejection_reason.startswith("SANDBOX_REFUND:")
+        or lot.rejection_reason.startswith("NEARBY_REPLACEMENT_SENT")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="इस लॉट की बची मात्रा पर पहले ही कार्रवाई (रिफंड/रिप्लेसमेंट) हो चुकी है।",
+        )
 
     pool = db.query(PoolOrder).filter(PoolOrder.id == lot.pool_order_id).first()
     leftover_amount = round(shortfall_kg * lot.agreed_price_per_kg, 2)

@@ -281,6 +281,17 @@ async def upload_chat_media_message(
     if not raw or len(raw) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Media file must be between 1 byte and 5 MB")
 
+    if media_type == "image":
+        is_valid_img = (
+            raw.startswith(b"\xff\xd8\xff")  # JPEG
+            or raw.startswith(b"\x89PNG\r\n\x1a\n")  # PNG
+            or (raw.startswith(b"RIFF") and b"WEBP" in raw[:16])  # WEBP
+        )
+        if not is_valid_img:
+            raise HTTPException(status_code=400, detail="Unsupported or corrupted image file")
+    elif b"<script" in raw[:512].lower() or b"<html" in raw[:512].lower():
+        raise HTTPException(status_code=400, detail="Invalid audio file payload")
+
     ext = Path(file.filename or ("voice.webm" if media_type == "audio" else "photo.jpg")).suffix.lower()
     allowed_exts = {".webm", ".ogg", ".mp3", ".wav", ".m4a"} if media_type == "audio" else {".jpg", ".jpeg", ".png", ".webp"}
     if ext not in allowed_exts:

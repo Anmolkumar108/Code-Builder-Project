@@ -582,8 +582,8 @@ def admin_list_reports(
 @router.post("/reports/{report_id}/resolve")
 def admin_resolve_listing_report(
     report_id: str,
-    action: str = "remove_listing",
-    request: Request = None,
+    request: Request,
+    action: Literal["remove_listing", "dismiss"] = "remove_listing",
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
