@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ShoppingBag,
@@ -16,31 +16,57 @@ import {
   X,
   Layers,
   PackageCheck,
+  BellRing,
+  CheckCircle2,
+  XCircle,
+  Scale,
+  Calendar,
 } from "lucide-react";
 import { useT } from "@/i18n/LanguageContext";
 import {
+  fetchFarmerPoolOffers,
   fetchMe,
   getStoredToken,
   getStoredUser,
   listMyChats,
   resolveMediaUrl,
+  respondToPoolOffer,
   saveAuthSession,
   submitKyc,
 } from "@/lib/api";
 import { formatWeightBoth } from "@/lib/units";
 import { isValidAadhaarVerhoeff } from "@/lib/verhoeff";
-import type { ChatSummaryOut, UserMe } from "@/lib/types";
+import type { ChatSummaryOut, FarmerIncomingOffer, UserMe } from "@/lib/types";
 import { ReadAloudButton } from "@/components/ReadAloudButton";
 
 export default function DashboardPage() {
   const { t } = useT();
   const [user, setUser] = useState<UserMe | null>(null);
   const [chats, setChats] = useState<ChatSummaryOut[]>([]);
+  const [pendingOffers, setPendingOffers] = useState<FarmerIncomingOffer[]>([]);
+  const [partialOpenId, setPartialOpenId] = useState<string | null>(null);
+  const [partialQtyInput, setPartialQtyInput] = useState<Record<string, string>>({});
+  const [partialNoteInput, setPartialNoteInput] = useState<Record<string, string>>({});
+  const [offerBusyId, setOfferBusyId] = useState<string | null>(null);
+  const [offerFeedback, setOfferFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [kycOpen, setKycOpen] = useState(false);
   const [aadhaarNum, setAadhaarNum] = useState("");
   const [aadhaarFile, setAadhaarFile] = useState<File | null>(null);
   const [kycLoading, setKycLoading] = useState(false);
   const [kycError, setKycError] = useState<string | null>(null);
+
+  const loadPendingOffers = useCallback(async () => {
+    if (!getStoredToken()) {
+      setPendingOffers([]);
+      return;
+    }
+    try {
+      const allOffers = await fetchFarmerPoolOffers();
+      setPendingOffers(allOffers.filter((o) => o.status === "pending"));
+    } catch {
+      // keep dashboard smooth on background refresh
+    }
+  }, []);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -57,7 +83,68 @@ export default function DashboardPage() {
     listMyChats()
       .then((items) => setChats(items))
       .catch(() => {});
-  }, []);
+
+    void loadPendingOffers();
+    const timer = setInterval(() => {
+      void loadPendingOffers();
+    }, 20000);
+    const onRefresh = () => {
+      void loadPendingOffers();
+    };
+    window.addEventListener("kisansetu-auth-changed", onRefresh);
+    window.addEventListener("kisansetu-pool-offers-changed", onRefresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("kisansetu-auth-changed", onRefresh);
+      window.removeEventListener("kisansetu-pool-offers-changed", onRefresh);
+    };
+  }, [loadPendingOffers]);
+
+  const handleDashboardOfferResponse = async (
+    offer: FarmerIncomingOffer,
+    action: "accept" | "reject" | "partial"
+  ) => {
+    setOfferFeedback(null);
+    let qtyToSend: number | undefined;
+    if (action === "partial") {
+      qtyToSend = Number(partialQtyInput[offer.id] || "0");
+      if (!Number.isFinite(qtyToSend) || qtyToSend <= 0 || qtyToSend >= offer.requested_qty_kg) {
+        setOfferFeedback({
+          type: "error",
+          text: `Please enter a quantity greater than 0 and less than ${offer.requested_qty_kg} kg.`,
+        });
+        return;
+      }
+    }
+
+    setOfferBusyId(offer.id);
+    try {
+      await respondToPoolOffer(offer.id, {
+        action,
+        accepted_qty_kg: qtyToSend,
+        note: action === "partial" ? partialNoteInput[offer.id]?.trim() || undefined : undefined,
+      });
+      setPartialOpenId(null);
+      await loadPendingOffers();
+      window.dispatchEvent(new Event("kisansetu-pool-offers-changed"));
+      setOfferFeedback({
+        type: "success",
+        text:
+          action === "accept"
+            ? `Offer accepted for ${offer.requested_qty_kg} kg ${offer.crop_name} @ ₹${offer.offered_price_per_kg}/kg!`
+            : action === "partial"
+            ? `Confirmed ${qtyToSend} kg ${offer.crop_name}. Backup farmers are auto-matched for the remaining shortfall.`
+            : `Offer declined. Smart Supply Pooling is automatically notifying backup farmers.`,
+      });
+    } catch (err) {
+      setOfferFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to update pool offer response.",
+      });
+    } finally {
+      setOfferBusyId(null);
+    }
+  };
 
   const handleKycSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,6 +221,209 @@ export default function DashboardPage() {
           <ReadAloudButton text={ownIdSpeech} />
         </div>
       </section>
+
+      {/* Live Smart Supply Pooling Offer Notifications Directly on Seller Dashboard */}
+      {user && (pendingOffers.length > 0 || offerFeedback) && (
+        <section
+          data-testid="dashboard-pool-offer-notifications"
+          className="space-y-3 rounded-3xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 via-orange-50/60 to-white p-5 shadow-md"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-500 text-white shadow-sm">
+                <BellRing className="h-5 w-5 animate-pulse" />
+              </div>
+              <div>
+                <h2 className="text-base font-extrabold text-amber-950 sm:text-lg">
+                  Smart Supply Pooling Offer Alert ({pendingOffers.length} Pending)
+                </h2>
+                <p className="text-xs text-amber-800">
+                  Aapke liye bulk buyer offer aaya hai — yahin se Accept, Reject ya Kam Quantity confirm karein.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/farmer/pools"
+              className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+            >
+              View All Pools & Payouts →
+            </Link>
+          </div>
+
+          {offerFeedback && (
+            <div
+              className={`rounded-2xl border px-4 py-2.5 text-xs font-bold ${
+                offerFeedback.type === "success"
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                  : "border-red-300 bg-red-50 text-red-800"
+              }`}
+            >
+              {offerFeedback.text}
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {pendingOffers.map((offer) => {
+              const totalPayout = Math.round(offer.requested_qty_kg * offer.offered_price_per_kg);
+              const isPartialOpen = partialOpenId === offer.id;
+              const isBusy = offerBusyId === offer.id;
+              const defaultHalf = Math.max(1, Math.round(offer.requested_qty_kg * 0.5));
+              const speechSummary = `New Smart Pool offer for ${offer.crop_name}. Quantity ${offer.requested_qty_kg} kg at ${offer.offered_price_per_kg} rupees per kg. Total ${totalPayout} rupees. Buyer ${offer.buyer_name} from ${offer.delivery_district}.`;
+
+              return (
+                <div
+                  key={offer.id}
+                  data-testid={`dashboard-offer-${offer.id}`}
+                  className="rounded-2xl border border-amber-200 bg-white p-4 shadow-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900">
+                          Order #{offer.buyer_order_ref}
+                        </span>
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900">
+                          Grade {offer.required_grade}
+                        </span>
+                        {offer.is_replacement && (
+                          <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                            Fast Backup Match
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-1.5 text-base font-black text-gray-900">
+                        {offer.crop_name} — Buyer: {offer.buyer_name}
+                      </h3>
+                      <p className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-gray-600">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5 text-kisan-600" />
+                          {offer.delivery_district}, {offer.delivery_state}
+                          {offer.distance_km !== null ? ` (${offer.distance_km} km)` : ""}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="h-3.5 w-3.5 text-amber-600" />
+                          Delivery by: {offer.required_delivery_date}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <ReadAloudButton compact text={speechSummary} />
+                    </div>
+                  </div>
+
+                  {/* Highlighted Quantity, Rate & Earnings Grid */}
+                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-amber-50/70 p-3 text-center">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-amber-800">Requested Qty</p>
+                      <p className="text-sm font-black text-gray-900">{offer.requested_qty_kg} kg</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-amber-800">Offered Rate</p>
+                      <p className="text-sm font-black text-emerald-700">₹{offer.offered_price_per_kg}/kg</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-amber-800">Est. Payout</p>
+                      <p className="text-sm font-black text-gray-900">
+                        ₹{totalPayout.toLocaleString("en-IN")}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Instant 3 Action Buttons: Accept / Reject / Deliver Less Quantity */}
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleDashboardOfferResponse(offer, "accept")}
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      Accept Full ({offer.requested_qty_kg} kg)
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        if (!partialQtyInput[offer.id]) {
+                          setPartialQtyInput((prev) => ({
+                            ...prev,
+                            [offer.id]: String(defaultHalf),
+                          }));
+                        }
+                        setPartialOpenId(isPartialOpen ? null : offer.id);
+                      }}
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-100 px-3.5 py-2 text-xs font-extrabold text-amber-950 hover:bg-amber-200 disabled:opacity-50"
+                    >
+                      <Scale className="h-3.5 w-3.5" />
+                      Kam Quantity / Partial Deliver
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleDashboardOfferResponse(offer, "reject")}
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-extrabold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                      Reject Offer
+                    </button>
+                  </div>
+
+                  {/* Inline Partial Quantity Input Drawer */}
+                  {isPartialOpen && (
+                    <div className="mt-3 flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3 sm:flex-row sm:items-end">
+                      <div className="flex-1">
+                        <label className="block text-[11px] font-bold text-gray-700">
+                          Kitni quantity deliver kar sakte hain? (0 se {offer.requested_qty_kg} kg ke beech)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          max={Math.max(1, offer.requested_qty_kg - 0.5)}
+                          step="0.5"
+                          value={partialQtyInput[offer.id] ?? String(defaultHalf)}
+                          onChange={(e) =>
+                            setPartialQtyInput((prev) => ({ ...prev, [offer.id]: e.target.value }))
+                          }
+                          className="mt-1 w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-bold"
+                        />
+                      </div>
+                      <div className="flex-1">
+                        <label className="block text-[11px] font-bold text-gray-700">
+                          Note (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Stock partial ready hai"
+                          value={partialNoteInput[offer.id] || ""}
+                          onChange={(e) =>
+                            setPartialNoteInput((prev) => ({ ...prev, [offer.id]: e.target.value }))
+                          }
+                          className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDashboardOfferResponse(offer, "partial")}
+                        className="min-h-10 rounded-xl bg-amber-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        Confirm Partial Qty
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Primary Buy / Sell Action Cards */}
       <section className="grid gap-4 sm:grid-cols-2">

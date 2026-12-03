@@ -98,6 +98,7 @@ export default function FarmerPoolsPage() {
             : undefined,
       });
       await loadAll();
+      window.dispatchEvent(new Event("kisansetu-pool-offers-changed"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to submit offer response.");
     } finally {
@@ -125,6 +126,7 @@ export default function FarmerPoolsPage() {
         evidence_photos: photoRaw ? [photoRaw] : lot.evidence_photos,
       });
       await loadAll();
+      window.dispatchEvent(new Event("kisansetu-pool-offers-changed"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update lot delivery.");
     } finally {
@@ -143,6 +145,7 @@ export default function FarmerPoolsPage() {
           : "Farmer declined price reduction and requested Admin review / return.",
       });
       await loadAll();
+      window.dispatchEvent(new Event("kisansetu-pool-offers-changed"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to record mutual consent decision.");
     } finally {

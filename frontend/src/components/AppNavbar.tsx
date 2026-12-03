@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  BellRing,
   Home,
   ShoppingBag,
   Sprout,
@@ -17,6 +18,7 @@ import {
 import { useT } from "@/i18n/LanguageContext";
 import {
   clearAuthSession,
+  fetchFarmerPoolOffers,
   fetchMe,
   getStoredToken,
   getStoredUser,
@@ -31,10 +33,25 @@ export function AppNavbar() {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<UserMe | null>(null);
+  const [pendingPoolOffersCount, setPendingPoolOffersCount] = useState(0);
 
   useEffect(() => {
+    const syncPoolOffers = async () => {
+      if (!getStoredToken()) {
+        setPendingPoolOffersCount(0);
+        return;
+      }
+      try {
+        const offers = await fetchFarmerPoolOffers();
+        setPendingPoolOffersCount(offers.filter((o) => o.status === "pending").length);
+      } catch {
+        // silent background check
+      }
+    };
+
     const syncUser = () => {
       setUser(getStoredUser());
+      void syncPoolOffers();
     };
     syncUser();
 
@@ -48,9 +65,18 @@ export function AppNavbar() {
         .catch(() => {});
     }
 
+    const timer = setInterval(() => {
+      void syncPoolOffers();
+    }, 20000);
+
     window.addEventListener("kisansetu-auth-changed", syncUser);
-    return () => window.removeEventListener("kisansetu-auth-changed", syncUser);
-  }, []);
+    window.addEventListener("kisansetu-pool-offers-changed", syncUser);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("kisansetu-auth-changed", syncUser);
+      window.removeEventListener("kisansetu-pool-offers-changed", syncUser);
+    };
+  }, [pathname]);
 
   const handleLogout = () => {
     clearAuthSession();
@@ -101,6 +127,11 @@ export function AppNavbar() {
                 >
                   <Icon className="h-4 w-4" />
                   <span>{item.label}</span>
+                  {(item.href === "/" || item.href === "/farmer/pools") && pendingPoolOffersCount > 0 && (
+                    <span className="ml-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-white">
+                      {pendingPoolOffersCount}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -156,6 +187,26 @@ export function AppNavbar() {
         </div>
       </header>
 
+      {/* Cross-page Live Pool Offer Alert Banner (shown when seller is on other tabs) */}
+      {user && pendingPoolOffersCount > 0 && pathname !== "/" && pathname !== "/farmer/pools" && (
+        <div className="border-b border-amber-300 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 px-3 py-2 text-white shadow-xs">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 text-xs font-bold">
+            <div className="flex items-center gap-2">
+              <BellRing className="h-4 w-4 animate-bounce" />
+              <span>
+                You have {pendingPoolOffersCount} new Smart Supply Pooling offer(s) waiting for your response!
+              </span>
+            </div>
+            <Link
+              href="/"
+              className="rounded-lg bg-white px-3 py-1 text-[11px] font-extrabold text-amber-900 shadow-xs hover:bg-amber-50"
+            >
+              Review on Dashboard →
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Bottom Navigation */}
       <nav
         className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t border-kisan-200 bg-white/95 backdrop-blur md:hidden"
@@ -163,15 +214,21 @@ export function AppNavbar() {
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
+          const showBadge = (item.href === "/" || item.href === "/farmer/pools") && pendingPoolOffersCount > 0;
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
+              className={`relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
                 active ? "text-kisan-700" : "text-gray-500"
               }`}
             >
               <Icon className={`h-5 w-5 ${active ? "text-kisan-600" : "text-gray-400"}`} />
+              {showBadge && (
+                <span className="absolute right-0.5 top-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-black text-white">
+                  {pendingPoolOffersCount}
+                </span>
+              )}
               <span>{item.label}</span>
             </Link>
           );
