@@ -78,7 +78,29 @@ async function adminFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  let res: Response | null = null;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= 2; attempt++) {
+    try {
+      res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+    }
+  }
+  if (!res) {
+    throw lastErr instanceof Error
+      ? new Error("Backend server is waking up or unreachable. Wait 30s and try again.")
+      : new Error("Network error reaching backend");
+  }
   if (res.status === 401) {
     clearAdminSession();
     throw new Error("Admin session expired or revoked. Please sign in again.");

@@ -40,7 +40,8 @@ export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
 export const WS_BASE_URL =
-  process.env.NEXT_PUBLIC_WS_BASE_URL?.replace(/\/$/, "") || "ws://localhost:8000";
+  process.env.NEXT_PUBLIC_WS_BASE_URL?.replace(/\/$/, "") ||
+  API_BASE_URL.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
 
 const TOKEN_KEY = "kisansetu_token";
 const USER_KEY = "kisansetu_user";
@@ -106,6 +107,33 @@ export class ApiError extends Error {
   }
 }
 
+async function fetchWithColdStartRetry(
+  url: string,
+  options: RequestInit,
+  retries = 2
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, options);
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+    }
+  }
+  throw lastErr instanceof Error
+    ? new Error("Backend server is waking up or unreachable. Please wait 30 seconds and retry.")
+    : new Error("Network error reaching backend server");
+}
+
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers || {});
@@ -116,12 +144,21 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers,
-  });
+  const method = (init.method || "GET").toUpperCase();
+  const maxRetries = method === "GET" ? 2 : 1;
+  const res = await fetchWithColdStartRetry(
+    `${API_BASE_URL}${path}`,
+    {
+      ...init,
+      headers,
+    },
+    maxRetries
+  );
 
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith("/api/auth/")) {
+      clearAuthSession();
+    }
     let detail = `Request failed (${res.status})`;
     try {
       const body = await res.json();

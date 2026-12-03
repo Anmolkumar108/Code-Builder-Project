@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useAppLanguage } from "@/i18n/LanguageContext";
 import {
+  API_BASE_URL,
   resolveMediaUrl,
   sendAiCopilotMessage,
   uploadCopilotPhoto,
@@ -162,6 +163,10 @@ export function SahayakAiAssistant() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  useEffect(() => {
+    void fetch(`${API_BASE_URL}/health`, { method: "GET" }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (open) {

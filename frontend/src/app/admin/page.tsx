@@ -5,7 +5,10 @@ import Link from "next/link";
 import { ArrowLeft, ExternalLink, Lock, ShieldCheck } from "lucide-react";
 
 const EXTERNAL_ADMIN_URL =
-  process.env.NEXT_PUBLIC_ADMIN_PORTAL_URL || "http://localhost:3001";
+  process.env.NEXT_PUBLIC_ADMIN_PORTAL_URL ||
+  (typeof window !== "undefined" && !["localhost", "127.0.0.1"].includes(window.location.hostname)
+    ? "https://code-builder-project-gamo.vercel.app"
+    : "http://localhost:3001");
 
 export default function ExternalAdminNoticePage() {
   return (

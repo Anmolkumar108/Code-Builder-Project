@@ -34,6 +34,7 @@ export default function BuyMarketplacePage() {
   const router = useRouter();
   const [listings, setListings] = useState<ListingOut[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [chattingId, setChattingId] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
@@ -73,6 +74,7 @@ export default function BuyMarketplacePage() {
       const activeUnit = overrides?.unit ?? unit;
 
       try {
+        setLoadError(null);
         const items = await fetchListings({
           q: activeQ.trim() || undefined,
           listing_type: activeType,
@@ -85,8 +87,13 @@ export default function BuyMarketplacePage() {
           lng: user?.longitude ?? undefined,
         });
         setListings(items);
-      } catch {
+      } catch (err) {
         setListings([]);
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : "Unable to reach KisanSetu backend. If using free cloud hosting, wait ~30s for server wake-up and click Retry."
+        );
       } finally {
         setLoading(false);
       }
@@ -301,6 +308,19 @@ export default function BuyMarketplacePage() {
         </div>
       )}
 
+      {loadError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs font-semibold text-amber-900">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadListings()}
+            className="rounded-xl bg-amber-700 px-3 py-1.5 font-bold text-white hover:bg-amber-800"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Listings Grid */}
       {loading ? (
         <div className="flex min-h-48 items-center justify-center">
@@ -319,7 +339,7 @@ export default function BuyMarketplacePage() {
             const unitSuffix = unit === "quintal" ? t("perQuintal") : t("perKg");
             const photo = item.photos?.[0]
               ? resolveMediaUrl(item.photos[0])
-              : resolveMediaUrl("/media/tomato.svg");
+              : resolveMediaUrl("/media/crops/tomato.jpg");
 
             const cardSpeech = `${item.crop_name}. ${t("availableQty")} ${dispQty} ${unitText}. ${
               item.price_per_kg
