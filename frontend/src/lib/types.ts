@@ -408,6 +408,7 @@ export interface PoolMatchAllocation {
   farmer_name: string;
   farmer_district: string;
   is_aadhaar_verified: boolean;
+  verification_tier?: string;
   trust_score: number;
   avg_rating: number;
   quality_grade: string;
@@ -416,7 +417,10 @@ export interface PoolMatchAllocation {
   unit_price_per_kg: number;
   distance_km: number;
   est_transport_share: number;
+  estimated_spoilage_loss?: number;
   landed_unit_cost: number;
+  landed_per_quintal?: number;
+  ranking_score?: number;
   harvest_date: string | null;
   available_from: string | null;
   availability_status: string;
@@ -432,6 +436,10 @@ export interface PoolCombination {
   weighted_avg_price_per_kg: number;
   estimated_transport_cost: number;
   handling_charges: number;
+  estimated_spoilage_loss?: number;
+  split_penalty_amount?: number;
+  platform_fee?: number;
+  landed_per_quintal?: number;
   total_estimated_landed_cost: number;
   allocations: PoolMatchAllocation[];
 }
@@ -587,12 +595,16 @@ export interface PoolOrderDetail {
   specifications: string | null;
   strategy: PoolStrategy | string;
   negotiation_enabled: boolean;
+  lead_aggregator_id?: string | null;
+  lead_aggregator_name?: string | null;
   secured_qty_kg: number;
   remaining_qty_kg: number;
   participating_farmers_count: number;
   weighted_avg_price_per_kg: number;
   estimated_transport_cost: number;
   handling_charges: number;
+  estimated_spoilage_loss?: number;
+  split_penalty_amount?: number;
   platform_fee: number;
   total_estimated_landed_cost: number;
   status: string;

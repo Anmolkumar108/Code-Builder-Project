@@ -64,7 +64,7 @@ def _serialize_offer(offer: PoolOffer) -> PoolOfferOut:
         farmer_name=offer.farmer.name if offer.farmer else None,
         farmer_district=offer.farmer.district if offer.farmer else None,
         is_aadhaar_verified=bool(offer.farmer.is_aadhaar_verified) if offer.farmer else False,
-        trust_score=offer.farmer.trust_score if offer.farmer else 15,
+        trust_score=offer.farmer.trust_score if offer.farmer else 50,
         quality_grade=offer.listing.quality_grade if offer.listing else "A",
         requested_qty_kg=offer.requested_qty_kg,
         offered_price_per_kg=offer.offered_price_per_kg,
@@ -339,7 +339,7 @@ def list_my_pool_orders(
     """List buyer's pooled orders with live timeout sweeps."""
     pools = (
         db.query(PoolOrder)
-        .options(joinedload(PoolOrder.buyer))
+        .options(joinedload(PoolOrder.buyer), joinedload(PoolOrder.lead_aggregator))
         .filter(PoolOrder.buyer_id == current_user.id)
         .order_by(PoolOrder.created_at.desc())
         .all()
@@ -414,7 +414,7 @@ def get_pool_order_detail(
     """Return live pooled order tracker for buyer, participating farmer, or admin."""
     pool = (
         db.query(PoolOrder)
-        .options(joinedload(PoolOrder.buyer))
+        .options(joinedload(PoolOrder.buyer), joinedload(PoolOrder.lead_aggregator))
         .filter(PoolOrder.id == pool_id)
         .first()
     )
@@ -439,7 +439,7 @@ def get_pool_order_detail(
 def dispatch_strategy_offers(
     pool_id: str,
     strategy: PoolStrategy = Query(default="lowest_cost"),
-    offer_timeout_minutes: int = Query(default=60, ge=1, le=2880),
+    offer_timeout_minutes: int = Query(default=720, ge=1, le=2880),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -453,13 +453,25 @@ def dispatch_strategy_offers(
         raise HTTPException(status_code=400, detail=f"Cannot dispatch offers in status {pool.status}")
 
     recalculate_pool_totals(pool, db)
-    remaining = max(0.0, round(pool.required_qty_kg - pool.secured_qty_kg, 3))
-    if remaining <= 0:
-        raise HTTPException(status_code=400, detail="Full required quantity is already secured")
-
     existing_offers = db.query(PoolOffer).filter(PoolOffer.pool_order_id == pool.id).all()
-    excluded_listings = {o.listing_id for o in existing_offers if o.status in {"pending", "partial_accepted", "rejected", "expired", "withdrawn"}}
-    excluded_farmers = {o.farmer_id for o in existing_offers if o.status in {"pending", "partial_accepted", "rejected", "expired", "withdrawn"}}
+    pending_qty = sum(o.requested_qty_kg for o in existing_offers if o.status == "pending")
+    remaining = max(0.0, round(pool.required_qty_kg - pool.secured_qty_kg - pending_qty, 3))
+    if remaining <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Full required quantity is already secured or awaiting pending farmer offers",
+        )
+
+    excluded_listings = {
+        o.listing_id
+        for o in existing_offers
+        if o.status in {"pending", "partial_accepted", "rejected", "expired", "withdrawn"}
+    }
+    excluded_farmers = {
+        o.farmer_id
+        for o in existing_offers
+        if o.status in {"rejected", "expired", "withdrawn"}
+    }
 
     combos = compute_pool_combinations(
         db=db,
@@ -806,6 +818,7 @@ def approve_or_reject_material_change(
 @router.post("/{pool_id}/confirm", response_model=PoolOrderDetailOut)
 def confirm_pooled_order(
     pool_id: str,
+    accept_partial: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -844,10 +857,12 @@ def confirm_pooled_order(
         )
 
     if pool.secured_qty_kg < pool.required_qty_kg:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Full quantity not secured yet ({pool.secured_qty_kg:g}/{pool.required_qty_kg:g} kg)",
-        )
+        if not accept_partial or pool.secured_qty_kg <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Full quantity not secured yet ({pool.secured_qty_kg:g}/{pool.required_qty_kg:g} kg)",
+            )
+        pool.required_qty_kg = pool.secured_qty_kg
 
     # Cancel any remaining unaccepted pending offers
     pending_offers = (

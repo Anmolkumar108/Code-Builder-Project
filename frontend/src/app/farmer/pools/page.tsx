@@ -106,13 +106,32 @@ export default function FarmerPoolsPage() {
   ) => {
     setBusyId(offer.id);
     setError(null);
+    const defaultPartialQty = Math.max(1, Math.floor(offer.requested_qty_kg * 0.5));
+    const chosenPartialQty =
+      action === "partial" || action === "negotiate"
+        ? Number(
+            partialQtyMap[offer.id] ??
+              (action === "partial" && offer.requested_qty_kg > 1
+                ? defaultPartialQty
+                : offer.requested_qty_kg)
+          )
+        : undefined;
+    if (
+      action === "partial" &&
+      (chosenPartialQty === undefined ||
+        chosenPartialQty <= 0 ||
+        chosenPartialQty >= offer.requested_qty_kg)
+    ) {
+      setError(
+        `कम मात्रा (Partial Qty) 0 से अधिक और मांगी गई मात्रा (${offer.requested_qty_kg} kg) से कम होनी चाहिए।`
+      );
+      setBusyId(null);
+      return;
+    }
     try {
       await respondToPoolOffer(offer.id, {
         action,
-        accepted_qty_kg:
-          action === "partial" || action === "negotiate"
-            ? Number(partialQtyMap[offer.id] || offer.requested_qty_kg)
-            : undefined,
+        accepted_qty_kg: chosenPartialQty,
         counter_price_per_kg:
           action === "negotiate"
             ? Number(counterPriceMap[offer.id] || offer.offered_price_per_kg)
@@ -499,7 +518,14 @@ export default function FarmerPoolsPage() {
                           step="0.5"
                           min="1"
                           max={off.requested_qty_kg}
-                          value={partialQtyMap[off.id] ?? String(off.requested_qty_kg)}
+                          value={
+                            partialQtyMap[off.id] ??
+                            String(
+                              off.requested_qty_kg > 1
+                                ? Math.max(1, Math.floor(off.requested_qty_kg * 0.5))
+                                : off.requested_qty_kg
+                            )
+                          }
                           onChange={(e) =>
                             setPartialQtyMap((m) => ({ ...m, [off.id]: e.target.value }))
                           }

@@ -147,16 +147,18 @@ def trigger_automatic_replacement(
 
     db.flush()
     existing_offers = db.query(PoolOffer).filter(PoolOffer.pool_order_id == pool.id).all()
-    blocking_statuses = {"rejected", "expired", "withdrawn", "pending", "partial_accepted"}
+    blocking_listing_statuses = {"rejected", "expired", "withdrawn", "pending", "partial_accepted"}
+    blocking_farmer_statuses = {"rejected", "expired", "withdrawn"}
     excluded_listings: Set[str] = {
-        o.listing_id for o in existing_offers if o.status in blocking_statuses
+        o.listing_id for o in existing_offers if o.status in blocking_listing_statuses
     }
     excluded_farmers: Set[str] = {
-        o.farmer_id for o in existing_offers if o.status in blocking_statuses
+        o.farmer_id for o in existing_offers if o.status in blocking_farmer_statuses
     }
     if failed_offer:
         excluded_listings.add(failed_offer.listing_id)
-        excluded_farmers.add(failed_offer.farmer_id)
+        if failed_offer.status in blocking_farmer_statuses:
+            excluded_farmers.add(failed_offer.farmer_id)
 
     # First try matching strictly within buyer's original max_price_per_kg
     combos = compute_pool_combinations(

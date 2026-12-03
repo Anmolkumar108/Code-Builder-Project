@@ -28,6 +28,7 @@ import {
   initiatePoolPayment,
   openPoolOfferChat,
   sandboxConfirmPayment,
+  sendPoolOffers,
 } from "@/lib/api";
 import type { FarmerLotItem, PoolOrderDetail, PoolPaymentSummary } from "@/lib/types";
 
@@ -139,15 +140,34 @@ export default function PoolOrderDetailPage() {
     }
   };
 
-  const handleConfirmPool = async () => {
+  const handleConfirmPool = async (acceptPartial = false) => {
     setBusyAction("confirm");
+    setError(null);
     try {
-      const updated = await confirmPoolOrder(poolId);
+      const updated = await confirmPoolOrder(poolId, acceptPartial);
       setPool(updated);
       const sum = await fetchPoolPaymentSummary(poolId).catch(() => null);
       setPaySummary(sum);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Cannot confirm pool order.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRedispatchRemaining = async () => {
+    if (!pool) return;
+    setBusyAction("redispatch");
+    setError(null);
+    try {
+      const updated = await sendPoolOffers(
+        poolId,
+        (pool.strategy as "lowest_cost" | "closest" | "fastest") || "lowest_cost",
+        720
+      );
+      setPool(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No additional matching sellers available right now.");
     } finally {
       setBusyAction(null);
     }
@@ -331,6 +351,30 @@ export default function PoolOrderDetailPage() {
             {pool.decision_reason && (
               <p className="mt-1 text-xs font-semibold text-amber-800">{pool.decision_reason}</p>
             )}
+            {pendingMaterialOffers.length === 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {pool.remaining_qty_kg > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyAction === "redispatch"}
+                    onClick={handleRedispatchRemaining}
+                    className="rounded-xl bg-kisan-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-kisan-800 disabled:opacity-50"
+                  >
+                    🔄 बचे हुए {pool.remaining_qty_kg} kg के लिए नए किसानों को ऑफ़र भेजें
+                  </button>
+                )}
+                {pool.secured_qty_kg > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyAction === "confirm"}
+                    onClick={() => void handleConfirmPool(true)}
+                    className="rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    ✅ मिली हुई {pool.secured_qty_kg} kg मात्रा पर ही पूल लॉक करें
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mt-3 space-y-2">
               {pendingMaterialOffers.map((off) => (
                 <div
@@ -401,7 +445,7 @@ export default function PoolOrderDetailPage() {
             <button
               type="button"
               disabled={!canConfirm || busyAction === "confirm"}
-              onClick={handleConfirmPool}
+              onClick={() => void handleConfirmPool(false)}
               className="inline-flex items-center gap-2 rounded-2xl bg-emerald-700 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />

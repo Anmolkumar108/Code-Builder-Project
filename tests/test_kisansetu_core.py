@@ -407,3 +407,47 @@ def test_anti_fake_guards_report_and_dpdp_delete(db_session):
     # Test DPDP account erasure
     res = delete_or_anonymize_my_account(current_user=suresh, db=db_session)
     assert res["erased"] is True
+
+
+def test_smart_pool_hindi_search_and_partial_confirm_flow(db_session):
+    buyer = _user(db_session, "usr_priya")
+
+    # 1. Hindi Devanagari crop name ("आलू") must match Potato listings cleanly
+    hi_pool = create_pool_order(
+        PoolOrderCreateRequest(
+            crop_name="आलू",
+            category="vegetables",
+            required_qty=20,
+            unit="kg",
+            max_price=25,
+            price_unit="kg",
+            required_grade="A",
+            delivery_address="Kankarbagh, Patna",
+            delivery_district="Patna",
+            delivery_state="Bihar",
+            max_distance_km=150,
+            required_delivery_date="2026-12-30",
+            strategy="lowest_cost",
+            auto_send_offers=True,
+        ),
+        current_user=buyer,
+        db=db_session,
+    )
+    assert len(hi_pool.offers) >= 1
+    first_off = hi_pool.offers[0]
+    farmer = _user(db_session, first_off.farmer_id)
+
+    # Farmer accepts only partial (10 kg out of 20 kg) -> can confirm partially without getting stuck
+    respond_to_pool_offer(
+        first_off.id,
+        FarmerOfferRespondRequest(action="partial", accepted_qty_kg=10.0),
+        current_user=farmer,
+        db=db_session,
+    )
+    confirmed_partial = confirm_pooled_order(
+        hi_pool.id, accept_partial=True, current_user=buyer, db=db_session
+    )
+    assert confirmed_partial.status == "confirmed"
+    assert confirmed_partial.required_qty_kg == 10.0
+    assert len(confirmed_partial.lots) == 1
+

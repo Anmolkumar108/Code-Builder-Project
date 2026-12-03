@@ -619,7 +619,7 @@ export async function fetchPoolOrderDetail(poolId: string): Promise<PoolOrderDet
 export async function sendPoolOffers(
   poolId: string,
   strategy: PoolStrategy,
-  offerTimeoutMinutes = 60
+  offerTimeoutMinutes = 720
 ): Promise<PoolOrderDetail> {
   return apiFetch<PoolOrderDetail>(
     `/api/pools/${encodeURIComponent(poolId)}/send-offers?strategy=${encodeURIComponent(
@@ -646,10 +646,16 @@ export async function approvePoolMaterialChange(
   });
 }
 
-export async function confirmPoolOrder(poolId: string): Promise<PoolOrderDetail> {
-  return apiFetch<PoolOrderDetail>(`/api/pools/${encodeURIComponent(poolId)}/confirm`, {
-    method: "POST",
-  });
+export async function confirmPoolOrder(
+  poolId: string,
+  acceptPartial = false
+): Promise<PoolOrderDetail> {
+  return apiFetch<PoolOrderDetail>(
+    `/api/pools/${encodeURIComponent(poolId)}/confirm?accept_partial=${acceptPartial}`,
+    {
+      method: "POST",
+    }
+  );
 }
 
 export async function cancelPoolOrder(poolId: string): Promise<PoolOrderDetail> {

@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { ReadAloudButton } from "@/components/ReadAloudButton";
 import { VoiceMicButton } from "@/components/VoiceMicButton";
-import { useT } from "@/i18n/LanguageContext";
+import { useAppLanguage, useT } from "@/i18n/LanguageContext";
 import {
   createPoolOrder,
   fetchMyPoolOrders,
@@ -33,6 +33,8 @@ function defaultDeliveryDate(): string {
 
 export default function NewPoolOrderPage() {
   const { t } = useT();
+  const { language } = useAppLanguage();
+  const hi = language === "hi";
   const router = useRouter();
 
   const [loggedIn, setLoggedIn] = useState(false);
@@ -58,7 +60,7 @@ export default function NewPoolOrderPage() {
   );
   const [strategy, setStrategy] = useState<PoolStrategy>("lowest_cost");
   const [negotiationEnabled, setNegotiationEnabled] = useState(true);
-  const [offerTimeoutMinutes, setOfferTimeoutMinutes] = useState("60");
+  const [offerTimeoutMinutes, setOfferTimeoutMinutes] = useState("720");
 
   const [gpsLoading, setGpsLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -168,13 +170,22 @@ export default function NewPoolOrderPage() {
 
   const handleDispatchOffers = async () => {
     if (!previewPool) return;
+    const chosen = previewPool.combinations.find((c) => c.strategy === selectedStrategy);
+    if (!chosen || chosen.allocations.length === 0) {
+      setError(
+        hi
+          ? "इस कीमत/दूरी में कोई मेल खाता किसान नहीं मिला। कृपया अधिकतम कीमत या दूरी बढ़ाकर दोबारा खोजें।"
+          : "No matching farmers found in this combination. Increase max price or distance and search again."
+      );
+      return;
+    }
     setSendingOffers(true);
     setError(null);
     try {
       const updated = await sendPoolOffers(
         previewPool.id,
         selectedStrategy,
-        Number(offerTimeoutMinutes) || 60
+        Number(offerTimeoutMinutes) || 720
       );
       router.push(`/pool/${updated.id}`);
     } catch (err) {
@@ -533,11 +544,15 @@ export default function NewPoolOrderPage() {
                         </div>
                         <div className="text-right">
                           <p className="text-sm font-extrabold text-kisan-900">
-                            Est. Landed: ₹{combo.total_estimated_landed_cost.toLocaleString("en-IN")}
+                            {hi ? "अनुमानित पहुँच लागत" : "Est. Landed"}: ₹
+                            {combo.total_estimated_landed_cost.toLocaleString("en-IN")}
+                          </p>
+                          <p className="text-[11px] font-bold text-emerald-800">
+                            पहुँच कीमत ₹{combo.landed_per_quintal ?? Math.round(combo.weighted_avg_price_per_kg * 100)}/क्विंटल
                           </p>
                           <p className="text-[11px] text-gray-500">
-                            Avg ₹{combo.weighted_avg_price_per_kg}/kg • Transport ₹
-                            {combo.estimated_transport_cost} + Handling ₹{combo.handling_charges}
+                            Avg ₹{combo.weighted_avg_price_per_kg}/kg • भाड़ा ₹
+                            {combo.estimated_transport_cost} + नुकसान ₹{combo.estimated_spoilage_loss ?? 0} + शुल्क ₹{combo.platform_fee ?? 0}
                           </p>
                         </div>
                       </div>
@@ -588,15 +603,31 @@ export default function NewPoolOrderPage() {
                 })}
               </div>
 
+              {previewPool.lead_aggregator_name && (
+                <p className="mt-3 rounded-xl bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900">
+                  🏢 लीड एग्रीगेटर (FPO/एजेंट): {previewPool.lead_aggregator_name}
+                </p>
+              )}
+
               <button
                 type="button"
                 onClick={handleDispatchOffers}
-                disabled={sendingOffers}
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 px-5 py-3.5 text-sm font-extrabold text-white shadow-md hover:bg-emerald-800 disabled:opacity-60"
+                disabled={
+                  sendingOffers ||
+                  !(
+                    previewPool.combinations.find((c) => c.strategy === selectedStrategy)?.allocations
+                      .length
+                  )
+                }
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 px-5 py-3.5 text-sm font-extrabold text-white shadow-md hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
                 {sendingOffers
-                  ? "Sending Consent Offers..."
+                  ? hi
+                    ? "किसानों को ऑफ़र भेजे जा रहे हैं..."
+                    : "Sending Consent Offers..."
+                  : hi
+                  ? `चुने गए किसानों को सहमति ऑफ़र भेजें (${selectedStrategy.replace("_", " ")})`
                   : `Send Individual Consent Offers (${selectedStrategy.replace("_", " ")})`}
               </button>
             </div>
